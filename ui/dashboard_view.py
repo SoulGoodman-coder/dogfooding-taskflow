@@ -11,6 +11,7 @@ from widgets.stat_card import StatCard
 
 class DashboardView(QWidget):
     open_kanban = pyqtSignal(int)
+    stat_card_clicked = pyqtSignal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -38,12 +39,13 @@ class DashboardView(QWidget):
         # stat cards row
         stats_row = QHBoxLayout()
         stats_row.setSpacing(16)
-        self._card_total = StatCard("总任务数", "0", "#cba6f7")
-        self._card_progress = StatCard("进行中", "0", "#89b4fa")
-        self._card_done = StatCard("已完成", "0", "#a6e3a1")
-        self._card_overdue = StatCard("逾期", "0", "#f38ba8")
+        self._card_total = StatCard("总任务数", "0", "#cba6f7", "总任务数")
+        self._card_progress = StatCard("进行中", "0", "#89b4fa", "进行中")
+        self._card_done = StatCard("已完成", "0", "#a6e3a1", "已完成")
+        self._card_overdue = StatCard("逾期", "0", "#f38ba8", "逾期")
         for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue):
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            card.clicked.connect(self.stat_card_clicked.emit)
             stats_row.addWidget(card)
         self._layout.addLayout(stats_row)
 
