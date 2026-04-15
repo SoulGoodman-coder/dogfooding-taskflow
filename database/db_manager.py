@@ -288,5 +288,147 @@ class DatabaseManager:
         )
         self.conn.commit()
 
+    def get_tasks_by_date_range(self, start_date: str, end_date: str) -> list[Task]:
+        rows = self.conn.execute(
+            "SELECT * FROM tasks WHERE due_date >= ? AND due_date <= ? ORDER BY due_date, priority DESC",
+            (start_date, end_date),
+        ).fetchall()
+        return [Task(**dict(r)) for r in rows]
+
+    def get_completed_tasks_by_date_range(self, start_date: str, end_date: str) -> list[Task]:
+        rows = self.conn.execute(
+            "SELECT * FROM tasks WHERE status = ? AND updated_at >= ? AND updated_at <= ? ORDER BY updated_at",
+            (TaskStatus.DONE.value, start_date, end_date),
+        ).fetchall()
+        return [Task(**dict(r)) for r in rows]
+
+    def get_completion_trend_weekly(self, weeks: int = 4) -> list[dict]:
+        from datetime import timedelta
+        trends = []
+        today = date.today()
+        for i in range(weeks - 1, -1, -1):
+            week_end = today - timedelta(days=i * 7)
+            week_start = week_end - timedelta(days=6)
+            count = self.conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status = ? AND date(updated_at) >= ? AND date(updated_at) <= ?",
+                (TaskStatus.DONE.value, week_start.isoformat(), week_end.isoformat()),
+            ).fetchone()[0]
+            trends.append({
+                "label": f"{week_start.strftime('%m/%d')}-{week_end.strftime('%m/%d')}",
+                "count": count,
+                "start": week_start.isoformat(),
+                "end": week_end.isoformat(),
+            })
+        return trends
+
+    def get_completion_trend_monthly(self, months: int = 6) -> list[dict]:
+        from datetime import timedelta
+        trends = []
+        today = date.today()
+        for i in range(months - 1, -1, -1):
+            month_date = today - timedelta(days=i * 30)
+            month_start = month_date.replace(day=1)
+            if month_date.month == 12:
+                month_end = month_date.replace(day=31)
+            else:
+                next_month = month_date.replace(month=month_date.month + 1, day=1)
+                month_end = next_month - timedelta(days=1)
+            count = self.conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE status = ? AND date(updated_at) >= ? AND date(updated_at) <= ?",
+                (TaskStatus.DONE.value, month_start.isoformat(), month_end.isoformat()),
+            ).fetchone()[0]
+            trends.append({
+                "label": month_date.strftime("%Y-%m"),
+                "count": count,
+                "start": month_start.isoformat(),
+                "end": month_end.isoformat(),
+            })
+        return trends
+
+    def get_project_task_distribution(self) -> list[dict]:
+        projects = self.get_all_projects()
+        distribution = []
+        for project in projects:
+            count = self.conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE project_id = ?", (project.id,)
+            ).fetchone()[0]
+            if count > 0:
+                distribution.append({
+                    "name": project.name,
+                    "count": count,
+                    "color": project.color,
+                })
+        no_project_count = self.conn.execute(
+            "SELECT COUNT(*) FROM tasks WHERE project_id IS NULL"
+        ).fetchone()[0]
+        if no_project_count > 0:
+            distribution.append({
+                "name": "未分类",
+                "count": no_project_count,
+                "color": "#9e9e9e",
+            })
+        return distribution
+
+    def get_priority_distribution(self) -> list[dict]:
+        from utils.constants import TaskPriority
+        distribution = []
+        for priority in TaskPriority:
+            count = self.conn.execute(
+                "SELECT COUNT(*) FROM tasks WHERE priority = ?", (priority.value,)
+            ).fetchone()[0]
+            distribution.append({
+                "name": priority.display_name,
+                "count": count,
+                "color": priority.color,
+                "value": priority.value,
+            })
+        return distribution
+
+    def get_overdue_statistics(self, start_date: str | None = None, end_date: str | None = None) -> dict:
+        today = date.today().isoformat()
+        query = "SELECT COUNT(*) FROM tasks WHERE due_date < ? AND status NOT IN (?, ?)"
+        params = [today, TaskStatus.DONE.value, TaskStatus.ARCHIVED.value]
+        if start_date:
+            query += " AND due_date >= ?"
+            params.append(start_date)
+        if end_date:
+            query += " AND due_date <= ?"
+            params.append(end_date)
+        overdue_count = self.conn.execute(query, params).fetchone()[0]
+        total_query = "SELECT COUNT(*) FROM tasks WHERE 1=1"
+        total_params = []
+        if start_date:
+            total_query += " AND due_date >= ?"
+            total_params.append(start_date)
+        if end_date:
+            total_query += " AND due_date <= ?"
+            total_params.append(end_date)
+        total_count = self.conn.execute(total_query, total_params).fetchone()[0]
+        rate = (overdue_count / total_count * 100) if total_count > 0 else 0
+        return {
+            "overdue_count": overdue_count,
+            "total_count": total_count,
+            "rate": round(rate, 1),
+        }
+
+    def get_status_distribution(self, start_date: str | None = None, end_date: str | None = None) -> list[dict]:
+        distribution = []
+        for status in TaskStatus:
+            query = "SELECT COUNT(*) FROM tasks WHERE status = ?"
+            params = [status.value]
+            if start_date:
+                query += " AND due_date >= ?"
+                params.append(start_date)
+            if end_date:
+                query += " AND due_date <= ?"
+                params.append(end_date)
+            count = self.conn.execute(query, params).fetchone()[0]
+            distribution.append({
+                "name": status.display_name,
+                "count": count,
+                "value": status.value,
+            })
+        return distribution
+
     def close(self):
         self.conn.close()

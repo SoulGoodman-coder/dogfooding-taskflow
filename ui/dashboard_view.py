@@ -11,6 +11,7 @@ from widgets.stat_card import StatCard
 
 class DashboardView(QWidget):
     open_kanban = pyqtSignal(int)
+    open_report = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -44,6 +45,7 @@ class DashboardView(QWidget):
         self._card_overdue = StatCard("逾期", "0", "#f38ba8")
         for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue):
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            card.clicked.connect(self.open_report.emit)
             stats_row.addWidget(card)
         self._layout.addLayout(stats_row)
 
