@@ -12,6 +12,7 @@ from ui.dashboard_view import DashboardView
 from ui.project_view import ProjectView
 from ui.calendar_view import CalendarView
 from ui.kanban_view import KanbanView
+from ui.report_view import ReportView
 from utils.theme import toggle_theme, get_current_theme, load_theme
 from utils.constants import APP_NAME
 
@@ -56,11 +57,13 @@ class MainWindow(QMainWindow):
         self.project_view = ProjectView()
         self.calendar_view = CalendarView()
         self.kanban_view = KanbanView()
+        self.report_view = ReportView()
 
         self.stack.addWidget(self.dashboard_view)  # 0
         self.stack.addWidget(self.project_view)     # 1
         self.stack.addWidget(self.calendar_view)    # 2
-        self.stack.addWidget(self.kanban_view)      # 3
+        self.stack.addWidget(self.report_view)      # 3
+        self.stack.addWidget(self.kanban_view)      # 4
 
         right.addWidget(self.stack)
         root_layout.addLayout(right, 1)
@@ -103,6 +106,8 @@ class MainWindow(QMainWindow):
             self.project_view.refresh()
         elif index == 2:
             self.calendar_view.refresh()
+        elif index == 3:
+            self.report_view.refresh()
 
     def _on_theme_toggle(self):
         app = QApplication.instance()
@@ -112,16 +117,16 @@ class MainWindow(QMainWindow):
     def _on_search(self, keyword: str):
         if keyword:
             self.kanban_view.load_search_results(keyword)
-            self.stack.setCurrentIndex(3)
+            self.stack.setCurrentIndex(4)
         else:
             current = self.stack.currentIndex()
-            if current == 3:
+            if current == 4:
                 self.stack.setCurrentIndex(0)
                 self.dashboard_view.refresh()
 
     def _open_kanban_for_project(self, project_id: int):
         self.kanban_view.load_project(project_id)
-        self.stack.setCurrentIndex(3)
+        self.stack.setCurrentIndex(4)
 
     def _update_status_bar(self):
         counts = self.db.get_task_counts()
@@ -139,6 +144,8 @@ class MainWindow(QMainWindow):
         elif current == 2:
             self.calendar_view.refresh()
         elif current == 3:
+            self.report_view.refresh()
+        elif current == 4:
             self.kanban_view.refresh()
         self._update_status_bar()
 
