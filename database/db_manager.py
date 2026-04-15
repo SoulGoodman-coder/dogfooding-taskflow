@@ -3,8 +3,8 @@ import os
 from datetime import datetime, date
 from typing import Optional
 
-from database.models import Project, Task, Tag, TaskTag
-from utils.constants import DB_NAME, TaskStatus
+from database.models import Project, Task, Tag, TaskTag, TimeRecord
+from utils.constants import DB_NAME, TaskStatus, TimeRecordType
 
 
 class DatabaseManager:
@@ -69,6 +69,16 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS time_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER,
+                start_time TEXT NOT NULL,
+                end_time TEXT,
+                duration INTEGER DEFAULT 0,
+                type TEXT DEFAULT 'WORK',
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
             );
         """)
         self.conn.commit()
@@ -287,6 +297,59 @@ class DatabaseManager:
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value)
         )
         self.conn.commit()
+
+    # ── Time Records ──
+
+    def create_time_record(self, record: TimeRecord) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO time_records (task_id, start_time, end_time, duration, type) VALUES (?, ?, ?, ?, ?)",
+            (record.task_id, record.start_time, record.end_time, record.duration, record.type),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def update_time_record(self, record: TimeRecord):
+        self.conn.execute(
+            "UPDATE time_records SET task_id=?, start_time=?, end_time=?, duration=?, type=? WHERE id=?",
+            (record.task_id, record.start_time, record.end_time, record.duration, record.type, record.id),
+        )
+        self.conn.commit()
+
+    def get_time_records_by_task(self, task_id: int) -> list[TimeRecord]:
+        rows = self.conn.execute(
+            "SELECT * FROM time_records WHERE task_id = ? ORDER BY start_time DESC",
+            (task_id,),
+        ).fetchall()
+        return [TimeRecord(**dict(r)) for r in rows]
+
+    def get_today_focus_time(self) -> int:
+        today = date.today().isoformat()
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(duration), 0) FROM time_records WHERE start_time LIKE ? AND type = ?",
+            (f"{today}%", TimeRecordType.WORK.value),
+        ).fetchone()
+        return row[0]
+
+    def get_weekly_focus_time(self) -> dict[str, int]:
+        from datetime import timedelta
+        result = {}
+        today = date.today()
+        for i in range(6, -1, -1):
+            day = today - timedelta(days=i)
+            day_str = day.isoformat()
+            row = self.conn.execute(
+                "SELECT COALESCE(SUM(duration), 0) FROM time_records WHERE start_time LIKE ? AND type = ?",
+                (f"{day_str}%", TimeRecordType.WORK.value),
+            ).fetchone()
+            result[day_str] = row[0]
+        return result
+
+    def get_task_total_focus_time(self, task_id: int) -> int:
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(duration), 0) FROM time_records WHERE task_id = ? AND type = ?",
+            (task_id, TimeRecordType.WORK.value),
+        ).fetchone()
+        return row[0]
 
     def close(self):
         self.conn.close()

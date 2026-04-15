@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QMimeData
 from PyQt6.QtGui import QDrag, QMouseEvent
@@ -14,6 +14,7 @@ class TaskCard(QFrame):
     delete_requested = pyqtSignal(int)
     status_change_requested = pyqtSignal(int, str)
     priority_change_requested = pyqtSignal(int, int)
+    pomodoro_started = pyqtSignal(int, str)
 
     def __init__(self, task: Task, tags: list[Tag] | None = None, parent=None):
         super().__init__(parent)
@@ -57,6 +58,29 @@ class TaskCard(QFrame):
         if tags:
             self._tag_bar.set_tags([(t.name, t.color) for t in tags])
         layout.addWidget(self._tag_bar)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        btn_row.addStretch()
+
+        self._timer_btn = QPushButton("🍅 开始计时")
+        self._timer_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #fab387;
+                color: #1e1e2e;
+                border: none;
+                border-radius: 4px;
+                padding: 4px 10px;
+                font-size: 11px;
+                font-weight: bold;
+            }
+            QPushButton:hover {
+                background-color: #f9e2af;
+            }
+        """)
+        self._timer_btn.clicked.connect(self._start_pomodoro)
+        btn_row.addWidget(self._timer_btn)
+        layout.addLayout(btn_row)
 
         self._drag_start = None
 
@@ -105,6 +129,10 @@ class TaskCard(QFrame):
     def mouseDoubleClickEvent(self, event: QMouseEvent):
         if self.task.id is not None:
             self.edit_requested.emit(self.task.id)
+
+    def _start_pomodoro(self):
+        if self.task.id is not None:
+            self.pomodoro_started.emit(self.task.id, self.task.title)
 
     def _show_context_menu(self, pos):
         menu = QMenu(self)

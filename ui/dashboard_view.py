@@ -2,7 +2,8 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea,
     QFrame, QProgressBar, QSizePolicy,
 )
-from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtCore import pyqtSignal, Qt, QPointF
+from PyQt6.QtGui import QPainter, QPen, QColor, QBrush
 
 from database.db_manager import DatabaseManager
 from utils.constants import TaskPriority
@@ -42,10 +43,17 @@ class DashboardView(QWidget):
         self._card_progress = StatCard("进行中", "0", "#89b4fa")
         self._card_done = StatCard("已完成", "0", "#a6e3a1")
         self._card_overdue = StatCard("逾期", "0", "#f38ba8")
-        for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue):
+        self._card_focus = StatCard("今日专注", "0分钟", "#fab387")
+        for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue, self._card_focus):
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             stats_row.addWidget(card)
         self._layout.addLayout(stats_row)
+
+        focus_chart_title = QLabel("本周专注趋势")
+        focus_chart_title.setObjectName("sectionTitle")
+        self._layout.addWidget(focus_chart_title)
+        self._focus_chart = FocusChart()
+        self._layout.addWidget(self._focus_chart)
 
         # two-column area: today tasks + recent activity
         cols = QHBoxLayout()
@@ -95,6 +103,13 @@ class DashboardView(QWidget):
         self._card_progress.set_value(str(counts["in_progress"]))
         self._card_done.set_value(str(counts["done"]))
         self._card_overdue.set_value(str(counts["overdue"]))
+
+        focus_seconds = self.db.get_today_focus_time()
+        focus_minutes = focus_seconds // 60
+        self._card_focus.set_value(f"{focus_minutes}分钟")
+
+        weekly_data = self.db.get_weekly_focus_time()
+        self._focus_chart.set_data(weekly_data)
 
         self._refresh_today()
         self._refresh_recent()
@@ -237,3 +252,78 @@ class DashboardView(QWidget):
 
         frame.mousePressEvent = lambda e, pid=project.id: self.open_kanban.emit(pid)
         return frame
+
+
+class FocusChart(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(180)
+        self.setObjectName("projectCard")
+        self._data = {}
+        self._day_labels = []
+
+    def set_data(self, data: dict[str, int]):
+        self._data = data
+        self._day_labels = list(data.keys())
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self._data:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = self.width()
+        h = self.height()
+        padding = 40
+        chart_w = w - padding * 2
+        chart_h = h - padding * 2
+
+        values = [v // 60 for v in self._data.values()]
+        max_val = max(max(values), 60)
+
+        days = list(self._data.keys())
+        n = len(days)
+        if n == 0:
+            return
+
+        x_step = chart_w / max(n - 1, 1)
+
+        points = []
+        for i, val in enumerate(values):
+            x = padding + i * x_step
+            y = padding + chart_h - (val / max_val) * chart_h
+            points.append(QPointF(x, y))
+
+        grid_pen = QPen(QColor("#45475a"), 1)
+        painter.setPen(grid_pen)
+        for i in range(5):
+            y = int(padding + i * (chart_h / 4))
+            painter.drawLine(int(padding), y, int(w - padding), y)
+
+        line_pen = QPen(QColor("#fab387"), 3)
+        painter.setPen(line_pen)
+        for i in range(len(points) - 1):
+            painter.drawLine(points[i], points[i + 1])
+
+        dot_brush = QBrush(QColor("#fab387"))
+        painter.setBrush(dot_brush)
+        for p in points:
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawEllipse(p, 5, 5)
+
+        text_pen = QPen(QColor("#a6adc8"), 1)
+        painter.setPen(text_pen)
+        font = painter.font()
+        font.setPointSize(9)
+        painter.setFont(font)
+
+        for i, day in enumerate(days):
+            x = padding + i * x_step
+            day_short = day[5:]
+            painter.drawText(int(x) - 15, h - 15, day_short)
+
+            y_val = padding + chart_h + 15
+            painter.drawText(int(x) - 15, int(points[i].y()) - 10, f"{values[i]}m")

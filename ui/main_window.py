@@ -3,10 +3,11 @@ from PyQt6.QtWidgets import (
     QStackedWidget, QStatusBar, QSystemTrayIcon, QMenu, QApplication,
 )
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon, QAction, QCloseEvent
+from PyQt6.QtGui import QIcon, QAction, QCloseEvent, QColor
 
 from database.db_manager import DatabaseManager
 from widgets.sidebar import Sidebar
+from widgets.pomodoro_timer import PomodoroTimer
 from ui.search_bar import SearchBar
 from ui.dashboard_view import DashboardView
 from ui.project_view import ProjectView
@@ -74,6 +75,10 @@ class MainWindow(QMainWindow):
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self)
         self.tray.setToolTip(APP_NAME)
+        from PyQt6.QtGui import QPixmap
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(QColor("#fab387"))
+        self.tray.setIcon(QIcon(pixmap))
 
         tray_menu = QMenu()
         show_action = QAction("显示窗口", self)
@@ -94,6 +99,7 @@ class MainWindow(QMainWindow):
         self.search_bar.search_triggered.connect(self._on_search)
         self.project_view.open_kanban.connect(self._open_kanban_for_project)
         self.dashboard_view.open_kanban.connect(self._open_kanban_for_project)
+        self.kanban_view.pomodoro_started.connect(self._start_pomodoro)
 
     def _on_page_changed(self, index: int):
         self.stack.setCurrentIndex(index)
@@ -155,6 +161,23 @@ class MainWindow(QMainWindow):
     def _on_tray_activated(self, reason):
         if reason == QSystemTrayIcon.ActivationReason.DoubleClick:
             self._show_from_tray()
+
+    def _start_pomodoro(self, task_id: int, task_title: str):
+        timer = PomodoroTimer(task_id, task_title)
+        timer.show_notification.connect(self._show_notification)
+        timer.timer_stopped.connect(self._on_timer_stopped)
+        timer.show()
+        timer.move(self.x() + self.width() - 320, self.y() + 100)
+        self._current_pomodoro = timer
+
+    def _show_notification(self, title: str, message: str):
+        self.tray.showMessage(
+            title, message,
+            QSystemTrayIcon.MessageIcon.Information, 5000
+        )
+
+    def _on_timer_stopped(self):
+        self.dashboard_view.refresh()
 
     def _quit_app(self):
         self.db.close()
