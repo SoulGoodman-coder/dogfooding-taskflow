@@ -2,13 +2,13 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QTextEdit, QComboBox, QDateEdit, QPushButton, QCheckBox,
     QMessageBox, QScrollArea, QWidget, QGridLayout, QFrame,
-    QColorDialog,
+    QColorDialog, QTabWidget,
 )
 from PyQt6.QtCore import Qt, QDate
 
 from database.db_manager import DatabaseManager
-from database.models import Task, Tag
-from utils.constants import TaskPriority, TaskStatus, DEFAULT_TAG_COLORS
+from database.models import Task, Tag, TimeRecord
+from utils.constants import TaskPriority, TaskStatus, DEFAULT_TAG_COLORS, TimeRecordType
 
 
 class TaskDialog(QDialog):
@@ -35,20 +35,24 @@ class TaskDialog(QDialog):
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(14)
 
-        # Title
-        layout.addWidget(QLabel("标题 *"))
+        self._tab_widget = QTabWidget()
+
+        basic_tab = QWidget()
+        basic_layout = QVBoxLayout(basic_tab)
+        basic_layout.setContentsMargins(0, 8, 0, 8)
+        basic_layout.setSpacing(14)
+
+        basic_layout.addWidget(QLabel("标题 *"))
         self._title_edit = QLineEdit()
         self._title_edit.setPlaceholderText("输入任务标题...")
-        layout.addWidget(self._title_edit)
+        basic_layout.addWidget(self._title_edit)
 
-        # Description
-        layout.addWidget(QLabel("描述"))
+        basic_layout.addWidget(QLabel("描述"))
         self._desc_edit = QTextEdit()
         self._desc_edit.setPlaceholderText("输入任务描述（可选）...")
         self._desc_edit.setMaximumHeight(80)
-        layout.addWidget(self._desc_edit)
+        basic_layout.addWidget(self._desc_edit)
 
-        # Priority + Status row
         row1 = QHBoxLayout()
         row1.setSpacing(16)
 
@@ -69,9 +73,8 @@ class TaskDialog(QDialog):
         s_col.addWidget(self._status_combo)
         row1.addLayout(s_col)
 
-        layout.addLayout(row1)
+        basic_layout.addLayout(row1)
 
-        # Due date + Project row
         row2 = QHBoxLayout()
         row2.setSpacing(16)
 
@@ -103,13 +106,24 @@ class TaskDialog(QDialog):
         proj_col.addWidget(self._project_combo)
         row2.addLayout(proj_col)
 
-        layout.addLayout(row2)
+        basic_layout.addLayout(row2)
 
-        # Tags
-        layout.addWidget(QLabel("标签"))
-        self._build_tag_selector(layout)
+        basic_layout.addWidget(QLabel("标签"))
+        self._build_tag_selector(basic_layout)
+        basic_layout.addStretch()
 
-        # Buttons
+        self._tab_widget.addTab(basic_tab, "基本信息")
+
+        if self._task and self._task.id:
+            time_tab = QWidget()
+            self._time_layout = QVBoxLayout(time_tab)
+            self._time_layout.setContentsMargins(0, 8, 0, 8)
+            self._time_layout.setSpacing(8)
+            self._build_time_records_tab()
+            self._tab_widget.addTab(time_tab, "时间记录")
+
+        layout.addWidget(self._tab_widget)
+
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         cancel_btn = QPushButton("取消")
@@ -217,6 +231,78 @@ class TaskDialog(QDialog):
             QMessageBox.warning(self, "提示", "任务标题不能为空")
             return
         self.accept()
+
+    def _build_time_records_tab(self):
+        total_seconds = self.db.get_task_total_focus_time(self._task.id)
+        total_minutes = total_seconds // 60
+
+        summary_frame = QFrame()
+        summary_frame.setStyleSheet("background-color: #fab387; border-radius: 8px; padding: 12px;")
+        summary_layout = QHBoxLayout(summary_frame)
+        summary_layout.setContentsMargins(12, 12, 12, 12)
+
+        summary_icon = QLabel("🍅")
+        summary_icon.setStyleSheet("font-size: 24px;")
+        summary_layout.addWidget(summary_icon)
+
+        summary_text = QLabel(f"累计专注时长：<b>{total_minutes} 分钟</b>")
+        summary_text.setStyleSheet("font-size: 14px; color: #1e1e2e; font-weight: bold;")
+        summary_layout.addWidget(summary_text, 1)
+        self._time_layout.addWidget(summary_frame)
+
+        records_label = QLabel("计时记录")
+        records_label.setStyleSheet("font-size: 14px; font-weight: bold; margin-top: 8px;")
+        self._time_layout.addWidget(records_label)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet("QScrollArea { border: none; background: transparent; }")
+
+        container = QWidget()
+        container_layout = QVBoxLayout(container)
+        container_layout.setContentsMargins(0, 0, 0, 0)
+        container_layout.setSpacing(6)
+
+        records = self.db.get_time_records_by_task(self._task.id)
+        if not records:
+            empty_label = QLabel("暂无计时记录，开始第一个番茄钟吧！🍅")
+            empty_label.setObjectName("subtitleLabel")
+            empty_label.setStyleSheet("padding: 16px; text-align: center;")
+            container_layout.addWidget(empty_label)
+        else:
+            for record in records:
+                row = self._make_time_record_row(record)
+                container_layout.addWidget(row)
+
+        container_layout.addStretch()
+        scroll.setWidget(container)
+        self._time_layout.addWidget(scroll)
+
+    def _make_time_record_row(self, record: TimeRecord) -> QFrame:
+        frame = QFrame()
+        frame.setObjectName("taskCard")
+        layout = QHBoxLayout(frame)
+        layout.setContentsMargins(12, 8, 12, 8)
+
+        type_icon = "🍅" if record.type == TimeRecordType.WORK.value else "☕"
+        type_label = QLabel(type_icon)
+        type_label.setStyleSheet("font-size: 16px;")
+        layout.addWidget(type_label)
+
+        minutes = record.duration // 60
+        duration_label = QLabel(f"{minutes} 分钟")
+        duration_label.setStyleSheet("font-size: 13px; font-weight: bold;")
+        layout.addWidget(duration_label)
+
+        layout.addStretch()
+
+        start_str = record.start_time[:16].replace("T", " ") if record.start_time else ""
+        time_label = QLabel(start_str)
+        time_label.setObjectName("subtitleLabel")
+        time_label.setStyleSheet("font-size: 11px;")
+        layout.addWidget(time_label)
+
+        return frame
 
     def get_task_and_tags(self) -> tuple[Task, list[int]]:
         t = self._task if self._task else Task()

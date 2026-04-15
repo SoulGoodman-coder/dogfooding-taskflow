@@ -60,3 +60,17 @@ KANBAN_COLUMNS = [
     TaskStatus.DONE,
     TaskStatus.ARCHIVED,
 ]
+
+
+class TimeRecordType(str, Enum):
+    WORK = "WORK"
+    BREAK = "BREAK"
+
+    @property
+    def display_name(self) -> str:
+        return {"WORK": "工作", "BREAK": "休息"}[self.value]
+
+
+POMODORO_WORK_MINUTES = 25
+POMODORO_BREAK_MINUTES = 5
+

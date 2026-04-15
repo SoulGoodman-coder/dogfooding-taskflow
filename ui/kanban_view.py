@@ -89,6 +89,8 @@ class KanbanColumn(QFrame):
 
 
 class KanbanView(QWidget):
+    pomodoro_started = pyqtSignal(int, str)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.db = DatabaseManager()
@@ -161,6 +163,7 @@ class KanbanView(QWidget):
             card.delete_requested.connect(self._on_delete_task)
             card.status_change_requested.connect(self._on_task_dropped)
             card.priority_change_requested.connect(self._on_priority_change)
+            card.pomodoro_started.connect(self.pomodoro_started)
 
             status_val = task.status
             if status_val in self._columns:
