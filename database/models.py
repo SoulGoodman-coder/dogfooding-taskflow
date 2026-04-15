@@ -57,3 +57,18 @@ class TaskTag:
 class Setting:
     key: str = ""
     value: str = ""
+
+
+@dataclass
+class TimeRecord:
+    id: Optional[int] = None
+    task_id: Optional[int] = None
+    start_time: str = ""
+    end_time: Optional[str] = None
+    duration: int = 0
+    type: str = "POMODORO"
+
+    def __post_init__(self):
+        now = datetime.now().isoformat()
+        if not self.start_time:
+            self.start_time = now

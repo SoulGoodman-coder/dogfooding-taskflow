@@ -7,6 +7,7 @@ from PyQt6.QtGui import QIcon, QAction, QCloseEvent
 
 from database.db_manager import DatabaseManager
 from widgets.sidebar import Sidebar
+from widgets.pomodoro_timer import PomodoroTimer
 from ui.search_bar import SearchBar
 from ui.dashboard_view import DashboardView
 from ui.project_view import ProjectView
@@ -70,6 +71,9 @@ class MainWindow(QMainWindow):
 
         theme = get_current_theme()
         self.sidebar.set_theme_icon(theme)
+
+        self.pomodoro_timer = PomodoroTimer(self)
+        self.pomodoro_timer.timer_completed.connect(self._on_pomodoro_completed)
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(self)
@@ -159,3 +163,16 @@ class MainWindow(QMainWindow):
     def _quit_app(self):
         self.db.close()
         QApplication.instance().quit()
+
+    def start_pomodoro_for_task(self, task_id: int, task_title: str):
+        self.pomodoro_timer.start_for_task(task_id, task_title)
+
+    def _on_pomodoro_completed(self, task_id: int, duration: int):
+        minutes = duration // 60
+        self.tray.showMessage(
+            "番茄钟完成",
+            f"恭喜！你已完成 {minutes} 分钟的专注时间",
+            QSystemTrayIcon.MessageIcon.Information,
+            5000
+        )
+        self.refresh_all()

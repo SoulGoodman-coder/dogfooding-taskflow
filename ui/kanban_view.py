@@ -161,6 +161,7 @@ class KanbanView(QWidget):
             card.delete_requested.connect(self._on_delete_task)
             card.status_change_requested.connect(self._on_task_dropped)
             card.priority_change_requested.connect(self._on_priority_change)
+            card.pomodoro_requested.connect(self._on_pomodoro_requested)
 
             status_val = task.status
             if status_val in self._columns:
@@ -227,3 +228,8 @@ class KanbanView(QWidget):
         main = self.window()
         if hasattr(main, "_update_status_bar"):
             main._update_status_bar()
+
+    def _on_pomodoro_requested(self, task_id: int, task_title: str):
+        main = self.window()
+        if hasattr(main, "start_pomodoro_for_task"):
+            main.start_pomodoro_for_task(task_id, task_title)

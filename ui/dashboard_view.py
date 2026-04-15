@@ -3,10 +3,69 @@ from PyQt6.QtWidgets import (
     QFrame, QProgressBar, QSizePolicy,
 )
 from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtGui import QPainter, QColor, QPen, QFont
 
 from database.db_manager import DatabaseManager
 from utils.constants import TaskPriority
 from widgets.stat_card import StatCard
+from datetime import datetime, timedelta
+
+
+class FocusChartWidget(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumHeight(180)
+        self._data = []
+
+    def set_data(self, data: list[dict]):
+        self._data = data
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        width = self.width()
+        height = self.height()
+        padding = 40
+        chart_width = width - padding * 2
+        chart_height = height - padding * 2
+
+        if not self._data:
+            painter.setPen(QColor("#a6adc8"))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "暂无数据")
+            return
+
+        max_duration = max(d["duration"] for d in self._data) if self._data else 1
+        if max_duration == 0:
+            max_duration = 1
+
+        points = []
+        for i, item in enumerate(self._data):
+            x = padding + (i / max(len(self._data) - 1, 1)) * chart_width
+            y = height - padding - (item["duration"] / max_duration) * chart_height
+            points.append((x, y, item["date"], item["duration"]))
+
+        if len(points) > 1:
+            painter.setPen(QPen(QColor("#fab387"), 3))
+            for i in range(len(points) - 1):
+                painter.drawLine(int(points[i][0]), int(points[i][1]), int(points[i + 1][0]), int(points[i + 1][1]))
+
+        painter.setPen(QPen(QColor("#fab387"), 0))
+        painter.setBrush(QColor("#fab387"))
+        for x, y, date, duration in points:
+            painter.drawEllipse(int(x) - 4, int(y) - 4, 8, 8)
+
+        painter.setPen(QColor("#a6adc8"))
+        painter.setFont(QFont("Microsoft YaHei", 9))
+        for x, y, date, duration in points:
+            date_obj = datetime.strptime(date, "%Y-%m-%d")
+            label = date_obj.strftime("%m/%d")
+            painter.drawText(int(x) - 15, height - 10, 30, 20, Qt.AlignmentFlag.AlignCenter, label)
+
+        painter.setPen(QColor("#cdd6f4"))
+        painter.setFont(QFont("Microsoft YaHei", 10, QFont.Weight.Bold))
+        painter.drawText(10, 20, "专注时长 (分钟)")
 
 
 class DashboardView(QWidget):
@@ -42,10 +101,27 @@ class DashboardView(QWidget):
         self._card_progress = StatCard("进行中", "0", "#89b4fa")
         self._card_done = StatCard("已完成", "0", "#a6e3a1")
         self._card_overdue = StatCard("逾期", "0", "#f38ba8")
-        for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue):
+        self._card_focus = StatCard("今日专注", "0分钟", "#fab387")
+        for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue, self._card_focus):
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             stats_row.addWidget(card)
         self._layout.addLayout(stats_row)
+
+        # focus trend chart
+        focus_title = QLabel("本周专注趋势")
+        focus_title.setObjectName("sectionTitle")
+        self._layout.addWidget(focus_title)
+
+        self._focus_chart = FocusChartWidget()
+        self._focus_chart.setObjectName("focusChart")
+        self._focus_chart.setStyleSheet("""
+            #focusChart {
+                background-color: #313244;
+                border-radius: 8px;
+                border: 1px solid #45475a;
+            }
+        """)
+        self._layout.addWidget(self._focus_chart)
 
         # two-column area: today tasks + recent activity
         cols = QHBoxLayout()
@@ -95,6 +171,25 @@ class DashboardView(QWidget):
         self._card_progress.set_value(str(counts["in_progress"]))
         self._card_done.set_value(str(counts["done"]))
         self._card_overdue.set_value(str(counts["overdue"]))
+
+        today_duration = self.db.get_today_focus_duration()
+        hours = today_duration // 3600
+        minutes = (today_duration % 3600) // 60
+        if hours > 0:
+            focus_text = f"{hours}小时{minutes}分钟"
+        else:
+            focus_text = f"{minutes}分钟"
+        self._card_focus.set_value(focus_text)
+
+        week_data = self.db.get_week_focus_data()
+        chart_data = []
+        today = datetime.now().date()
+        for i in range(7):
+            date = today - timedelta(days=6-i)
+            date_str = date.isoformat()
+            duration = next((d["duration"] for d in week_data if d["date"] == date_str), 0)
+            chart_data.append({"date": date_str, "duration": duration // 60})
+        self._focus_chart.set_data(chart_data)
 
         self._refresh_today()
         self._refresh_recent()

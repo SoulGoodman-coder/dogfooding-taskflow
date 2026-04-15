@@ -2,9 +2,11 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QTextEdit, QComboBox, QDateEdit, QPushButton, QCheckBox,
     QMessageBox, QScrollArea, QWidget, QGridLayout, QFrame,
-    QColorDialog,
+    QColorDialog, QTabWidget, QTableWidget, QTableWidgetItem,
+    QHeaderView,
 )
 from PyQt6.QtCore import Qt, QDate
+from datetime import datetime
 
 from database.db_manager import DatabaseManager
 from database.models import Task, Tag
@@ -33,6 +35,31 @@ class TaskDialog(QDialog):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(14)
+
+        self._tab_widget = QTabWidget()
+
+        self._build_basic_tab()
+        self._build_time_records_tab()
+
+        layout.addWidget(self._tab_widget)
+
+        # Buttons
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        save_btn = QPushButton("保存")
+        save_btn.setObjectName("primaryBtn")
+        save_btn.clicked.connect(self._on_save)
+        btn_row.addWidget(save_btn)
+        layout.addLayout(btn_row)
+
+    def _build_basic_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(14)
 
         # Title
@@ -109,17 +136,11 @@ class TaskDialog(QDialog):
         layout.addWidget(QLabel("标签"))
         self._build_tag_selector(layout)
 
-        # Buttons
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        cancel_btn = QPushButton("取消")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-        save_btn = QPushButton("保存")
-        save_btn.setObjectName("primaryBtn")
-        save_btn.clicked.connect(self._on_save)
-        btn_row.addWidget(save_btn)
-        layout.addLayout(btn_row)
+        # Tags
+        self._build_tag_selector(layout)
+
+        layout.addStretch()
+        self._tab_widget.addTab(tab, "基本信息")
 
     def _build_tag_selector(self, parent_layout):
         tag_frame = QFrame()
@@ -190,6 +211,65 @@ class TaskDialog(QDialog):
     def _on_due_toggled(self, checked: bool):
         self._due_edit.setEnabled(checked)
 
+    def _build_time_records_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(16, 16, 16, 16)
+        layout.setSpacing(14)
+
+        # Total focus time
+        self._total_focus_label = QLabel("总专注时长: 0分钟")
+        self._total_focus_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #fab387;")
+        layout.addWidget(self._total_focus_label)
+
+        # Time records table
+        self._time_table = QTableWidget()
+        self._time_table.setColumnCount(4)
+        self._time_table.setHorizontalHeaderLabels(["开始时间", "结束时间", "时长", "类型"])
+        self._time_table.horizontalHeader().setStretchLastSection(True)
+        self._time_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._time_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._time_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._time_table.setAlternatingRowColors(True)
+        layout.addWidget(self._time_table)
+
+        self._tab_widget.addTab(tab, "时间记录")
+
+    def _load_time_records(self):
+        if not self._task or not self._task.id:
+            self._time_table.setRowCount(0)
+            self._total_focus_label.setText("总专注时长: 0分钟")
+            return
+
+        records = self.db.get_time_records_by_task(self._task.id)
+        self._time_table.setRowCount(len(records))
+
+        total_duration = 0
+        for i, record in enumerate(records):
+            start_time = record.start_time[:19].replace("T", " ") if record.start_time else ""
+            end_time = record.end_time[:19].replace("T", " ") if record.end_time else "进行中"
+
+            minutes = record.duration // 60
+            seconds = record.duration % 60
+            duration_text = f"{minutes}分{seconds}秒" if seconds > 0 else f"{minutes}分钟"
+
+            type_text = "番茄钟" if record.type == "POMODORO" else record.type
+
+            self._time_table.setItem(i, 0, QTableWidgetItem(start_time))
+            self._time_table.setItem(i, 1, QTableWidgetItem(end_time))
+            self._time_table.setItem(i, 2, QTableWidgetItem(duration_text))
+            self._time_table.setItem(i, 3, QTableWidgetItem(type_text))
+
+            total_duration += record.duration
+
+        hours = total_duration // 3600
+        minutes = (total_duration % 3600) // 60
+        if hours > 0:
+            total_text = f"{hours}小时{minutes}分钟"
+        else:
+            total_text = f"{minutes}分钟"
+        self._total_focus_label.setText(f"总专注时长: {total_text}")
+
     def _populate(self, task: Task):
         self._title_edit.setText(task.title)
         self._desc_edit.setPlainText(task.description)
@@ -210,6 +290,8 @@ class TaskDialog(QDialog):
             idx = self._project_combo.findData(task.project_id)
             if idx >= 0:
                 self._project_combo.setCurrentIndex(idx)
+
+        self._load_time_records()
 
     def _on_save(self):
         title = self._title_edit.text().strip()
