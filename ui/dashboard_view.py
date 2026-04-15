@@ -6,7 +6,7 @@ from PyQt6.QtCore import pyqtSignal, Qt
 
 from database.db_manager import DatabaseManager
 from utils.constants import TaskPriority
-from widgets.stat_card import StatCard
+from widgets.stat_card import StatCard, StatDetailDialog
 
 
 class DashboardView(QWidget):
@@ -44,6 +44,7 @@ class DashboardView(QWidget):
         self._card_overdue = StatCard("逾期", "0", "#f38ba8")
         for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue):
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            card.clicked.connect(self._on_stat_card_clicked)
             stats_row.addWidget(card)
         self._layout.addLayout(stats_row)
 
@@ -237,3 +238,8 @@ class DashboardView(QWidget):
 
         frame.mousePressEvent = lambda e, pid=project.id: self.open_kanban.emit(pid)
         return frame
+
+    def _on_stat_card_clicked(self, title: str):
+        """统计卡片点击事件 - 显示详细图表"""
+        dialog = StatDetailDialog(title, self.db, self)
+        dialog.exec()
