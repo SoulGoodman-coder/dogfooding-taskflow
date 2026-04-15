@@ -1,9 +1,9 @@
 import sqlite3
 import os
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from typing import Optional
 
-from database.models import Project, Task, Tag, TaskTag
+from database.models import Project, Task, Tag, TaskTag, TimeRecord
 from utils.constants import DB_NAME, TaskStatus
 
 
@@ -69,6 +69,16 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS time_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                start_time TEXT NOT NULL,
+                end_time TEXT,
+                duration INTEGER DEFAULT 0,
+                type TEXT DEFAULT 'POMODORO',
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
             );
         """)
         self.conn.commit()
@@ -290,3 +300,59 @@ class DatabaseManager:
 
     def close(self):
         self.conn.close()
+
+    def create_time_record(self, record: TimeRecord) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO time_records (task_id, start_time, end_time, duration, type) VALUES (?, ?, ?, ?, ?)",
+            (record.task_id, record.start_time, record.end_time, record.duration, record.type),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_time_records_by_task(self, task_id: int) -> list[TimeRecord]:
+        rows = self.conn.execute(
+            "SELECT * FROM time_records WHERE task_id = ? ORDER BY start_time DESC",
+            (task_id,),
+        ).fetchall()
+        return [TimeRecord(**dict(r)) for r in rows]
+
+    def get_time_records_by_date(self, target_date: str) -> list[TimeRecord]:
+        rows = self.conn.execute(
+            "SELECT * FROM time_records WHERE date(start_time) = ? ORDER BY start_time DESC",
+            (target_date,),
+        ).fetchall()
+        return [TimeRecord(**dict(r)) for r in rows]
+
+    def get_time_records_for_week(self, start_date: str) -> list[TimeRecord]:
+        rows = self.conn.execute(
+            "SELECT * FROM time_records WHERE date(start_time) >= date(?) AND date(start_time) < date(?, '+7 days') ORDER BY start_time",
+            (start_date, start_date),
+        ).fetchall()
+        return [TimeRecord(**dict(r)) for r in rows]
+
+    def get_today_focus_duration(self) -> int:
+        today = date.today().isoformat()
+        row = self.conn.execute(
+            "SELECT COALESCE(SUM(duration), 0) FROM time_records WHERE date(start_time) = ? AND type = 'POMODORO'",
+            (today,),
+        ).fetchone()
+        return row[0] if row else 0
+
+    def get_weekly_focus_data(self) -> list[tuple[str, int]]:
+        today = date.today()
+        start_of_week = today - timedelta(days=today.weekday())
+        result = []
+        for i in range(7):
+            day = start_of_week + timedelta(days=i)
+            day_str = day.isoformat()
+            row = self.conn.execute(
+                "SELECT COALESCE(SUM(duration), 0) FROM time_records WHERE date(start_time) = ? AND type = 'POMODORO'",
+                (day_str,),
+            ).fetchone()
+            duration = row[0] if row else 0
+            result.append((day_str, duration))
+        return result
+
+    def delete_time_record(self, record_id: int):
+        self.conn.execute("DELETE FROM time_records WHERE id = ?", (record_id,))
+        self.conn.commit()

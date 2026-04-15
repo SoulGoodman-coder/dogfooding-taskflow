@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QMimeData
 from PyQt6.QtGui import QDrag, QMouseEvent
@@ -14,6 +14,7 @@ class TaskCard(QFrame):
     delete_requested = pyqtSignal(int)
     status_change_requested = pyqtSignal(int, str)
     priority_change_requested = pyqtSignal(int, int)
+    start_timer_requested = pyqtSignal(int, str)
 
     def __init__(self, task: Task, tags: list[Tag] | None = None, parent=None):
         super().__init__(parent)
@@ -57,6 +58,29 @@ class TaskCard(QFrame):
         if tags:
             self._tag_bar.set_tags([(t.name, t.color) for t in tags])
         layout.addWidget(self._tag_bar)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_row.addStretch()
+
+        self._timer_btn = QPushButton("\U0001f345 计时")
+        self._timer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._timer_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #f5c2e7;
+                color: #1e1e2e;
+                border: none;
+                border-radius: 4px;
+                padding: 4px 10px;
+                font-size: 11px;
+            }
+            QPushButton:hover {
+                background-color: #eba0ac;
+            }
+        """)
+        self._timer_btn.clicked.connect(self._on_timer_clicked)
+        btn_row.addWidget(self._timer_btn)
+        layout.addLayout(btn_row)
 
         self._drag_start = None
 
@@ -128,3 +152,7 @@ class TaskCard(QFrame):
         delete_action.triggered.connect(lambda: self.delete_requested.emit(self.task.id))
 
         menu.exec(self.mapToGlobal(pos))
+
+    def _on_timer_clicked(self):
+        if self.task.id is not None:
+            self.start_timer_requested.emit(self.task.id, self.task.title)

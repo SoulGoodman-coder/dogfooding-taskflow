@@ -3,10 +3,83 @@ from PyQt6.QtWidgets import (
     QFrame, QProgressBar, QSizePolicy,
 )
 from PyQt6.QtCore import pyqtSignal, Qt
+from PyQt6.QtGui import QPainter, QPen, QBrush, QColor, QFont, QPainterPath
 
 from database.db_manager import DatabaseManager
 from utils.constants import TaskPriority
 from widgets.stat_card import StatCard
+
+
+class FocusChart(QFrame):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._data: list[tuple[str, int]] = []
+        self.setMinimumHeight(200)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+    def set_data(self, data: list[tuple[str, int]]):
+        self._data = data
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        w = self.width()
+        h = self.height()
+        margin_left = 50
+        margin_right = 20
+        margin_top = 30
+        margin_bottom = 40
+
+        chart_w = w - margin_left - margin_right
+        chart_h = h - margin_top - margin_bottom
+
+        painter.setPen(QPen(QColor("#45475a"), 1))
+        painter.drawLine(margin_left, margin_top, margin_left, h - margin_bottom)
+        painter.drawLine(margin_left, h - margin_bottom, w - margin_right, h - margin_bottom)
+
+        if not self._data:
+            painter.setPen(QColor("#6c7086"))
+            painter.setFont(QFont("Microsoft YaHei", 10))
+            painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "暂无数据")
+            return
+
+        max_val = max(d[1] for d in self._data) if self._data else 1
+        max_val = max(max_val, 25)
+
+        weekdays = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+        bar_width = chart_w / len(self._data) * 0.6
+
+        for i, (date_str, duration) in enumerate(self._data):
+            x = margin_left + (i + 0.5) * (chart_w / len(self._data))
+            bar_h = (duration / max_val) * chart_h if max_val > 0 else 0
+            y = h - margin_bottom - bar_h
+
+            color = QColor("#cba6f7")
+            painter.setBrush(QBrush(color))
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.drawRect(int(x - bar_width / 2), int(y), int(bar_width), int(bar_h))
+
+            painter.setPen(QColor("#cdd6f4"))
+            painter.setFont(QFont("Microsoft YaHei", 9))
+            painter.drawText(int(x - 15), h - margin_bottom + 20, weekdays[i])
+
+            minutes = duration // 60
+            if minutes > 0:
+                painter.setPen(QColor("#cba6f7"))
+                painter.drawText(int(x - 10), int(y - 8), f"{minutes}m")
+
+        painter.setPen(QColor("#6c7086"))
+        painter.setFont(QFont("Microsoft YaHei", 8))
+        for i in range(5):
+            y = margin_top + (chart_h / 4) * i
+            val = int(max_val * (1 - i / 4))
+            painter.drawText(5, int(y + 4), f"{val}m")
+            painter.setPen(QPen(QColor("#313244"), 1, Qt.PenStyle.DashLine))
+            painter.drawLine(margin_left, int(y), w - margin_right, int(y))
+            painter.setPen(QColor("#6c7086"))
 
 
 class DashboardView(QWidget):
@@ -42,10 +115,17 @@ class DashboardView(QWidget):
         self._card_progress = StatCard("进行中", "0", "#89b4fa")
         self._card_done = StatCard("已完成", "0", "#a6e3a1")
         self._card_overdue = StatCard("逾期", "0", "#f38ba8")
-        for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue):
+        self._card_focus = StatCard("今日专注", "0分钟", "#f5c2e7")
+        for card in (self._card_total, self._card_progress, self._card_done, self._card_overdue, self._card_focus):
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
             stats_row.addWidget(card)
         self._layout.addLayout(stats_row)
+
+        focus_title = QLabel("本周专注趋势")
+        focus_title.setObjectName("sectionTitle")
+        self._layout.addWidget(focus_title)
+        self._focus_chart = FocusChart()
+        self._layout.addWidget(self._focus_chart)
 
         # two-column area: today tasks + recent activity
         cols = QHBoxLayout()
@@ -95,6 +175,18 @@ class DashboardView(QWidget):
         self._card_progress.set_value(str(counts["in_progress"]))
         self._card_done.set_value(str(counts["done"]))
         self._card_overdue.set_value(str(counts["overdue"]))
+
+        focus_seconds = self.db.get_today_focus_duration()
+        focus_minutes = focus_seconds // 60
+        if focus_minutes >= 60:
+            hours = focus_minutes // 60
+            mins = focus_minutes % 60
+            self._card_focus.set_value(f"{hours}h {mins}m")
+        else:
+            self._card_focus.set_value(f"{focus_minutes}分钟")
+
+        weekly_data = self.db.get_weekly_focus_data()
+        self._focus_chart.set_data(weekly_data)
 
         self._refresh_today()
         self._refresh_recent()
