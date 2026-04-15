@@ -8,6 +8,7 @@ from database.db_manager import DatabaseManager
 from database.models import Task
 from utils.constants import TaskStatus, KANBAN_COLUMNS
 from widgets.task_card import TaskCard
+from widgets.pomodoro_timer import PomodoroTimer
 
 
 class KanbanColumn(QFrame):
@@ -94,6 +95,7 @@ class KanbanView(QWidget):
         self.db = DatabaseManager()
         self._current_project_id = None
         self._search_keyword = None
+        self._pomodoro_timer: PomodoroTimer | None = None
         self._build_ui()
 
     def _build_ui(self):
@@ -161,6 +163,7 @@ class KanbanView(QWidget):
             card.delete_requested.connect(self._on_delete_task)
             card.status_change_requested.connect(self._on_task_dropped)
             card.priority_change_requested.connect(self._on_priority_change)
+            card.start_timer_requested.connect(self._on_start_timer)
 
             status_val = task.status
             if status_val in self._columns:
@@ -216,6 +219,14 @@ class KanbanView(QWidget):
             task.priority = priority
             self.db.update_task(task)
             self.refresh()
+
+    def _on_start_timer(self, task_id: int, task_title: str):
+        if self._pomodoro_timer is None:
+            self._pomodoro_timer = PomodoroTimer()
+        self._pomodoro_timer.set_task(task_id, task_title)
+        self._pomodoro_timer.show()
+        self._pomodoro_timer.move(100, 100)
+        self._pomodoro_timer.raise_()
 
     def _on_back(self):
         main = self.window()

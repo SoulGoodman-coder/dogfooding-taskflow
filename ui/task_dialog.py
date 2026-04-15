@@ -2,12 +2,13 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QTextEdit, QComboBox, QDateEdit, QPushButton, QCheckBox,
     QMessageBox, QScrollArea, QWidget, QGridLayout, QFrame,
-    QColorDialog,
+    QColorDialog, QTabWidget, QTableWidget, QTableWidgetItem,
+    QHeaderView,
 )
 from PyQt6.QtCore import Qt, QDate
 
 from database.db_manager import DatabaseManager
-from database.models import Task, Tag
+from database.models import Task, Tag, TimeRecord
 from utils.constants import TaskPriority, TaskStatus, DEFAULT_TAG_COLORS
 
 
@@ -25,7 +26,7 @@ class TaskDialog(QDialog):
         self._task_tags = task_tags or []
         self._default_project_id = default_project_id
         self.setWindowTitle("编辑任务" if task and task.id else "新建任务")
-        self.setMinimumSize(500, 560)
+        self.setMinimumSize(550, 620)
         self._build_ui()
         if task and task.id:
             self._populate(task)
@@ -35,20 +36,25 @@ class TaskDialog(QDialog):
         layout.setContentsMargins(24, 24, 24, 24)
         layout.setSpacing(14)
 
-        # Title
-        layout.addWidget(QLabel("标题 *"))
+        self._tab_widget = QTabWidget()
+        layout.addWidget(self._tab_widget)
+
+        details_tab = QWidget()
+        details_layout = QVBoxLayout(details_tab)
+        details_layout.setContentsMargins(0, 0, 0, 0)
+        details_layout.setSpacing(14)
+
+        details_layout.addWidget(QLabel("标题 *"))
         self._title_edit = QLineEdit()
         self._title_edit.setPlaceholderText("输入任务标题...")
-        layout.addWidget(self._title_edit)
+        details_layout.addWidget(self._title_edit)
 
-        # Description
-        layout.addWidget(QLabel("描述"))
+        details_layout.addWidget(QLabel("描述"))
         self._desc_edit = QTextEdit()
         self._desc_edit.setPlaceholderText("输入任务描述（可选）...")
         self._desc_edit.setMaximumHeight(80)
-        layout.addWidget(self._desc_edit)
+        details_layout.addWidget(self._desc_edit)
 
-        # Priority + Status row
         row1 = QHBoxLayout()
         row1.setSpacing(16)
 
@@ -69,9 +75,8 @@ class TaskDialog(QDialog):
         s_col.addWidget(self._status_combo)
         row1.addLayout(s_col)
 
-        layout.addLayout(row1)
+        details_layout.addLayout(row1)
 
-        # Due date + Project row
         row2 = QHBoxLayout()
         row2.setSpacing(16)
 
@@ -103,13 +108,34 @@ class TaskDialog(QDialog):
         proj_col.addWidget(self._project_combo)
         row2.addLayout(proj_col)
 
-        layout.addLayout(row2)
+        details_layout.addLayout(row2)
 
-        # Tags
-        layout.addWidget(QLabel("标签"))
-        self._build_tag_selector(layout)
+        details_layout.addWidget(QLabel("标签"))
+        self._build_tag_selector(details_layout)
 
-        # Buttons
+        details_layout.addStretch()
+        self._tab_widget.addTab(details_tab, "任务详情")
+
+        time_tab = QWidget()
+        time_layout = QVBoxLayout(time_tab)
+        time_layout.setContentsMargins(0, 0, 0, 0)
+        time_layout.setSpacing(8)
+
+        self._time_table = QTableWidget()
+        self._time_table.setColumnCount(5)
+        self._time_table.setHorizontalHeaderLabels(["开始时间", "结束时间", "时长", "类型", "操作"])
+        self._time_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self._time_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self._time_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self._time_table.setAlternatingRowColors(True)
+        time_layout.addWidget(self._time_table)
+
+        self._total_time_label = QLabel("总专注时长: 0 分钟")
+        self._total_time_label.setStyleSheet("font-size: 14px; font-weight: bold; color: #cba6f7;")
+        time_layout.addWidget(self._total_time_label)
+
+        self._tab_widget.addTab(time_tab, "时间记录")
+
         btn_row = QHBoxLayout()
         btn_row.addStretch()
         cancel_btn = QPushButton("取消")
@@ -210,6 +236,57 @@ class TaskDialog(QDialog):
             idx = self._project_combo.findData(task.project_id)
             if idx >= 0:
                 self._project_combo.setCurrentIndex(idx)
+
+        if task.id:
+            self._load_time_records(task.id)
+
+    def _load_time_records(self, task_id: int):
+        records = self.db.get_time_records_by_task(task_id)
+        self._time_table.setRowCount(len(records))
+        total_seconds = 0
+
+        for row, record in enumerate(records):
+            start_str = record.start_time[:16].replace("T", " ") if record.start_time else ""
+            end_str = record.end_time[:16].replace("T", " ") if record.end_time else ""
+
+            minutes = record.duration // 60
+            seconds = record.duration % 60
+            duration_str = f"{minutes}分{seconds}秒"
+
+            type_map = {"POMODORO": "番茄钟", "BREAK": "休息", "ABANDONED": "已放弃"}
+            type_str = type_map.get(record.type, record.type)
+
+            self._time_table.setItem(row, 0, QTableWidgetItem(start_str))
+            self._time_table.setItem(row, 1, QTableWidgetItem(end_str))
+            self._time_table.setItem(row, 2, QTableWidgetItem(duration_str))
+            self._time_table.setItem(row, 3, QTableWidgetItem(type_str))
+
+            delete_btn = QPushButton("删除")
+            delete_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            delete_btn.clicked.connect(lambda checked, rid=record.id: self._on_delete_record(rid))
+            self._time_table.setCellWidget(row, 4, delete_btn)
+
+            if record.type == "POMODORO":
+                total_seconds += record.duration
+
+        total_minutes = total_seconds // 60
+        if total_minutes >= 60:
+            hours = total_minutes // 60
+            mins = total_minutes % 60
+            self._total_time_label.setText(f"总专注时长: {hours}小时{mins}分钟")
+        else:
+            self._total_time_label.setText(f"总专注时长: {total_minutes}分钟")
+
+    def _on_delete_record(self, record_id: int):
+        reply = QMessageBox.question(
+            self, "确认删除",
+            "确定删除这条时间记录？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.db.delete_time_record(record_id)
+            if self._task and self._task.id:
+                self._load_time_records(self._task.id)
 
     def _on_save(self):
         title = self._title_edit.text().strip()
