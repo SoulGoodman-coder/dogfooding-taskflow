@@ -1,5 +1,5 @@
 from PyQt6.QtWidgets import (
-    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QMenu,
+    QFrame, QVBoxLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
 )
 from PyQt6.QtCore import pyqtSignal, Qt, QMimeData
 from PyQt6.QtGui import QDrag, QMouseEvent
@@ -14,6 +14,7 @@ class TaskCard(QFrame):
     delete_requested = pyqtSignal(int)
     status_change_requested = pyqtSignal(int, str)
     priority_change_requested = pyqtSignal(int, int)
+    pomodoro_requested = pyqtSignal(int, str)
 
     def __init__(self, task: Task, tags: list[Tag] | None = None, parent=None):
         super().__init__(parent)
@@ -58,7 +59,39 @@ class TaskCard(QFrame):
             self._tag_bar.set_tags([(t.name, t.color) for t in tags])
         layout.addWidget(self._tag_bar)
 
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_row.addStretch()
+
+        self._pomodoro_btn = QPushButton("⏱ 开始计时")
+        self._pomodoro_btn.setFixedHeight(28)
+        self._pomodoro_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #fab387;
+                color: #1e1e2e;
+                border: none;
+                border-radius: 4px;
+                font-size: 11px;
+                font-weight: bold;
+                padding: 4px 10px;
+            }
+            QPushButton:hover {
+                background-color: #fbcba8;
+            }
+            QPushButton:pressed {
+                background-color: #e8a066;
+            }
+        """)
+        self._pomodoro_btn.clicked.connect(self._on_pomodoro_clicked)
+        btn_row.addWidget(self._pomodoro_btn)
+
+        layout.addLayout(btn_row)
+
         self._drag_start = None
+
+    def _on_pomodoro_clicked(self):
+        if self.task.id is not None:
+            self.pomodoro_requested.emit(self.task.id, self.task.title)
 
     def update_task(self, task: Task, tags: list[Tag] | None = None):
         self.task = task
