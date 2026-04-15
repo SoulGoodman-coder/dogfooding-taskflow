@@ -1,10 +1,10 @@
 import sqlite3
 import os
-from datetime import datetime, date
-from typing import Optional
+from datetime import datetime, date, timedelta
+from typing import Optional, Dict, List, Any
 
 from database.models import Project, Task, Tag, TaskTag
-from utils.constants import DB_NAME, TaskStatus
+from utils.constants import DB_NAME, TaskStatus, TaskPriority
 
 
 class DatabaseManager:
@@ -287,6 +287,108 @@ class DatabaseManager:
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value)
         )
         self.conn.commit()
+
+    def get_tasks_by_date_range(self, start_date: str, end_date: str) -> List[Task]:
+        rows = self.conn.execute(
+            "SELECT * FROM tasks WHERE created_at >= ? AND created_at <= ? ORDER BY created_at",
+            (start_date + "T00:00:00", end_date + "T23:59:59"),
+        ).fetchall()
+        return [Task(**dict(r)) for r in rows]
+
+    def get_task_completion_trend(self, period: str = "weekly") -> List[Dict[str, Any]]:
+        if period == "weekly":
+            date_format = "%Y-%W"
+        else:
+            date_format = "%Y-%m"
+        
+        rows = self.conn.execute(f"""
+            SELECT 
+                strftime('{date_format}', updated_at) as period,
+                COUNT(*) as total,
+                SUM(CASE WHEN status = 'DONE' THEN 1 ELSE 0 END) as completed
+            FROM tasks 
+            GROUP BY period
+            ORDER BY period
+        """).fetchall()
+        return [{"period": r[0], "total": r[1], "completed": r[2]} for r in rows]
+
+    def get_tasks_by_project(self) -> List[Dict[str, Any]]:
+        rows = self.conn.execute("""
+            SELECT 
+                p.id, p.name, p.color,
+                COUNT(t.id) as task_count
+            FROM projects p
+            LEFT JOIN tasks t ON p.id = t.project_id
+            GROUP BY p.id, p.name, p.color
+            ORDER BY task_count DESC
+        """).fetchall()
+        return [
+            {"id": r[0], "name": r[1], "color": r[2], "count": r[3]}
+            for r in rows if r[3] > 0
+        ]
+
+    def get_tasks_by_priority(self) -> List[Dict[str, Any]]:
+        rows = self.conn.execute("""
+            SELECT priority, COUNT(*) as count
+            FROM tasks
+            GROUP BY priority
+            ORDER BY priority DESC
+        """).fetchall()
+        result = []
+        for r in rows:
+            try:
+                priority = TaskPriority(r[0])
+                result.append({
+                    "priority": priority.display_name,
+                    "color": priority.color,
+                    "count": r[1]
+                })
+            except ValueError:
+                continue
+        return result
+
+    def get_overdue_statistics(self) -> Dict[str, Any]:
+        today = date.today().isoformat()
+        total = self.conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        overdue = self.conn.execute(
+            "SELECT COUNT(*) FROM tasks WHERE due_date < ? AND status NOT IN (?, ?)",
+            (today, TaskStatus.DONE.value, TaskStatus.ARCHIVED.value),
+        ).fetchone()[0]
+        rate = (overdue / total * 100) if total > 0 else 0
+        return {
+            "total": total,
+            "overdue": overdue,
+            "rate": round(rate, 2),
+            "on_time": total - overdue
+        }
+
+    def get_completion_rate(self) -> Dict[str, Any]:
+        total = self.conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
+        done = self.conn.execute(
+            "SELECT COUNT(*) FROM tasks WHERE status = ?", (TaskStatus.DONE.value,)
+        ).fetchone()[0]
+        rate = (done / total * 100) if total > 0 else 0
+        return {
+            "total": total,
+            "completed": done,
+            "rate": round(rate, 2),
+            "pending": total - done
+        }
+
+    def get_this_week_range(self) -> tuple[str, str]:
+        today = date.today()
+        start = today - timedelta(days=today.weekday())
+        end = start + timedelta(days=6)
+        return start.isoformat(), end.isoformat()
+
+    def get_this_month_range(self) -> tuple[str, str]:
+        today = date.today()
+        start = date(today.year, today.month, 1)
+        if today.month == 12:
+            end = date(today.year + 1, 1, 1) - timedelta(days=1)
+        else:
+            end = date(today.year, today.month + 1, 1) - timedelta(days=1)
+        return start.isoformat(), end.isoformat()
 
     def close(self):
         self.conn.close()
