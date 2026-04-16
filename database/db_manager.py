@@ -3,7 +3,7 @@ import os
 from datetime import datetime, date
 from typing import Optional
 
-from database.models import Project, Task, Tag, TaskTag
+from database.models import Project, Task, Tag, TaskTag, Note, Attachment
 from utils.constants import DB_NAME, TaskStatus
 
 
@@ -20,16 +20,33 @@ class DatabaseManager:
         if self._initialized:
             return
         self._initialized = True
-        db_dir = os.path.join(os.path.expanduser("~"), ".taskflow")
-        os.makedirs(db_dir, exist_ok=True)
+        
+        app_data = os.getenv("APPDATA") or os.getenv("HOME") or os.getcwd()
+        db_dir = os.path.join(app_data, "TaskFlow")
+        
+        try:
+            os.makedirs(db_dir, exist_ok=True)
+            print(f"Database directory created: {db_dir}")
+        except Exception as e:
+            print(f"Error creating database directory: {e}")
+            db_dir = os.path.join(os.getcwd(), ".taskflow")
+            os.makedirs(db_dir, exist_ok=True)
+        
         self.db_path = os.path.join(db_dir, DB_NAME)
-        self.conn = sqlite3.connect(self.db_path)
-        self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA foreign_keys = ON")
-        self._create_tables()
+        print(f"Database path: {self.db_path}")
+        
+        try:
+            self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys = ON")
+            self._create_tables()
+            print("Database initialized successfully")
+        except Exception as e:
+            print(f"Error connecting to database: {e}")
+            raise
 
     def _create_tables(self):
-        self.conn.executescript("""
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS projects (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL,
@@ -37,8 +54,9 @@ class DatabaseManager:
                 color TEXT DEFAULT '#2196F3',
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL
-            );
-
+            )
+        """)
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER,
@@ -50,26 +68,51 @@ class DatabaseManager:
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
                 FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
-            );
-
+            )
+        """)
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS tags (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 name TEXT NOT NULL UNIQUE,
                 color TEXT DEFAULT '#42a5f5'
-            );
-
+            )
+        """)
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS task_tags (
                 task_id INTEGER NOT NULL,
                 tag_id INTEGER NOT NULL,
                 PRIMARY KEY (task_id, tag_id),
                 FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE,
                 FOREIGN KEY (tag_id) REFERENCES tags(id) ON DELETE CASCADE
-            );
-
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER,
+                title TEXT DEFAULT '',
+                content_md TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            )
+        """)
+        self.conn.execute("""
+            CREATE TABLE IF NOT EXISTS attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER,
+                file_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                file_size INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            )
+        """)
+        self.conn.execute("""
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
-            );
+            )
         """)
         self.conn.commit()
 
@@ -286,6 +329,79 @@ class DatabaseManager:
         self.conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value)
         )
+        self.conn.commit()
+
+    # ── Notes ──
+
+    def create_note(self, note: Note) -> int:
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "INSERT INTO notes (task_id, title, content_md, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (note.task_id, note.title, note.content_md, now, now),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_note(self, note_id: int) -> Optional[Note]:
+        row = self.conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
+        return Note(**dict(row)) if row else None
+
+    def get_notes_by_task(self, task_id: int) -> list[Note]:
+        rows = self.conn.execute(
+            "SELECT * FROM notes WHERE task_id = ? ORDER BY updated_at DESC", (task_id,)
+        ).fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def get_all_notes(self) -> list[Note]:
+        rows = self.conn.execute("SELECT * FROM notes ORDER BY updated_at DESC").fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def get_standalone_notes(self) -> list[Note]:
+        rows = self.conn.execute(
+            "SELECT * FROM notes WHERE task_id IS NULL ORDER BY updated_at DESC"
+        ).fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def update_note(self, note: Note):
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "UPDATE notes SET task_id=?, title=?, content_md=?, updated_at=? WHERE id=?",
+            (note.task_id, note.title, note.content_md, now, note.id),
+        )
+        self.conn.commit()
+
+    def delete_note(self, note_id: int):
+        self.conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        self.conn.commit()
+
+    # ── Attachments ──
+
+    def create_attachment(self, attachment: Attachment) -> int:
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "INSERT INTO attachments (task_id, file_name, file_path, file_size, created_at) VALUES (?, ?, ?, ?, ?)",
+            (attachment.task_id, attachment.file_name, attachment.file_path, attachment.file_size, now),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_attachment(self, attachment_id: int) -> Optional[Attachment]:
+        row = self.conn.execute("SELECT * FROM attachments WHERE id = ?", (attachment_id,)).fetchone()
+        return Attachment(**dict(row)) if row else None
+
+    def get_attachments_by_task(self, task_id: int) -> list[Attachment]:
+        rows = self.conn.execute(
+            "SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at DESC", (task_id,)
+        ).fetchall()
+        return [Attachment(**dict(r)) for r in rows]
+
+    def delete_attachment(self, attachment_id: int):
+        row = self.conn.execute("SELECT file_path FROM attachments WHERE id = ?", (attachment_id,)).fetchone()
+        if row:
+            file_path = row[0]
+            if os.path.exists(file_path):
+                os.remove(file_path)
+        self.conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
         self.conn.commit()
 
     def close(self):
