@@ -2,13 +2,15 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QTextEdit, QComboBox, QDateEdit, QPushButton, QCheckBox,
     QMessageBox, QScrollArea, QWidget, QGridLayout, QFrame,
-    QColorDialog,
+    QColorDialog, QTabWidget, QListWidget, QListWidgetItem, QInputDialog,
 )
 from PyQt6.QtCore import Qt, QDate
 
 from database.db_manager import DatabaseManager
-from database.models import Task, Tag
+from database.models import Task, Tag, Note
 from utils.constants import TaskPriority, TaskStatus, DEFAULT_TAG_COLORS
+from widgets.markdown_editor import MarkdownEditor
+from widgets.attachment_manager import AttachmentManager
 
 
 class TaskDialog(QDialog):
@@ -24,8 +26,9 @@ class TaskDialog(QDialog):
         self._task = task
         self._task_tags = task_tags or []
         self._default_project_id = default_project_id
+        self._current_note = None
         self.setWindowTitle("编辑任务" if task and task.id else "新建任务")
-        self.setMinimumSize(500, 560)
+        self.setMinimumSize(650, 650)
         self._build_ui()
         if task and task.id:
             self._populate(task)
@@ -33,22 +36,62 @@ class TaskDialog(QDialog):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(16)
+
+        self._tabs = QTabWidget()
+        self._tabs.setStyleSheet("""
+            QTabWidget::pane {
+                border: 1px solid #45475a;
+                border-radius: 8px;
+                background: #1e1e2e;
+            }
+            QTabBar::tab {
+                background: #313244;
+                padding: 8px 16px;
+                margin-right: 4px;
+                border-top-left-radius: 4px;
+                border-top-right-radius: 4px;
+            }
+            QTabBar::tab:selected {
+                background: #1e1e2e;
+                border-bottom: 2px solid #89b4fa;
+            }
+        """)
+
+        self._build_basic_tab()
+        self._build_notes_tab()
+        if self._task and self._task.id:
+            self._build_attachments_tab()
+        layout.addWidget(self._tabs)
+
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        save_btn = QPushButton("保存")
+        save_btn.setObjectName("primaryBtn")
+        save_btn.clicked.connect(self._on_save)
+        btn_row.addWidget(save_btn)
+        layout.addLayout(btn_row)
+
+    def _build_basic_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(14)
 
-        # Title
         layout.addWidget(QLabel("标题 *"))
         self._title_edit = QLineEdit()
         self._title_edit.setPlaceholderText("输入任务标题...")
         layout.addWidget(self._title_edit)
 
-        # Description
         layout.addWidget(QLabel("描述"))
         self._desc_edit = QTextEdit()
         self._desc_edit.setPlaceholderText("输入任务描述（可选）...")
         self._desc_edit.setMaximumHeight(80)
         layout.addWidget(self._desc_edit)
 
-        # Priority + Status row
         row1 = QHBoxLayout()
         row1.setSpacing(16)
 
@@ -71,7 +114,6 @@ class TaskDialog(QDialog):
 
         layout.addLayout(row1)
 
-        # Due date + Project row
         row2 = QHBoxLayout()
         row2.setSpacing(16)
 
@@ -105,21 +147,11 @@ class TaskDialog(QDialog):
 
         layout.addLayout(row2)
 
-        # Tags
         layout.addWidget(QLabel("标签"))
         self._build_tag_selector(layout)
 
-        # Buttons
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        cancel_btn = QPushButton("取消")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-        save_btn = QPushButton("保存")
-        save_btn.setObjectName("primaryBtn")
-        save_btn.clicked.connect(self._on_save)
-        btn_row.addWidget(save_btn)
-        layout.addLayout(btn_row)
+        layout.addStretch()
+        self._tabs.addTab(tab, "📝 基本信息")
 
     def _build_tag_selector(self, parent_layout):
         tag_frame = QFrame()
@@ -167,6 +199,89 @@ class TaskDialog(QDialog):
 
         parent_layout.addWidget(tag_frame)
 
+    def _build_notes_tab(self):
+        tab = QWidget()
+        layout = QHBoxLayout(tab)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+        sidebar = QWidget()
+        sidebar.setFixedWidth(200)
+        sidebar.setStyleSheet("border-right: 1px solid #45475a;")
+        sidebar_layout = QVBoxLayout(sidebar)
+        sidebar_layout.setContentsMargins(8, 8, 8, 8)
+        sidebar_layout.setSpacing(8)
+
+        new_note_btn = QPushButton("+ 新建笔记")
+        new_note_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        new_note_btn.clicked.connect(self._on_new_note)
+        sidebar_layout.addWidget(new_note_btn)
+
+        self._notes_list = QListWidget()
+        self._notes_list.setStyleSheet("""
+            QListWidget {
+                border: none;
+                background: transparent;
+            }
+            QListWidget::item {
+                padding: 8px;
+                border-radius: 4px;
+                margin: 2px 0;
+            }
+            QListWidget::item:hover {
+                background: #313244;
+            }
+            QListWidget::item:selected {
+                background: #45475a;
+            }
+        """)
+        self._notes_list.currentItemChanged.connect(self._on_note_selected)
+        sidebar_layout.addWidget(self._notes_list)
+
+        layout.addWidget(sidebar)
+
+        editor_panel = QWidget()
+        editor_layout = QVBoxLayout(editor_panel)
+        editor_layout.setContentsMargins(16, 8, 16, 16)
+
+        title_layout = QHBoxLayout()
+        self._note_title_edit = QLineEdit()
+        self._note_title_edit.setPlaceholderText("笔记标题...")
+        self._note_title_edit.setStyleSheet("font-size: 16px; font-weight: bold; padding: 8px;")
+        title_layout.addWidget(self._note_title_edit)
+
+        self._del_note_btn = QPushButton("🗑️")
+        self._del_note_btn.setFixedSize(36, 36)
+        self._del_note_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._del_note_btn.clicked.connect(self._on_delete_note)
+        self._del_note_btn.setEnabled(False)
+        title_layout.addWidget(self._del_note_btn)
+        editor_layout.addLayout(title_layout)
+
+        self._md_editor = MarkdownEditor()
+        editor_layout.addWidget(self._md_editor)
+
+        save_note_btn = QPushButton("💾 保存笔记")
+        save_note_btn.setObjectName("primaryBtn")
+        save_note_btn.clicked.connect(self._on_save_note)
+        save_note_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        editor_layout.addWidget(save_note_btn)
+
+        layout.addWidget(editor_panel, 1)
+
+        self._tabs.addTab(tab, "📒 笔记")
+        self._load_notes()
+
+    def _build_attachments_tab(self):
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(16, 16, 16, 16)
+
+        self._attachment_manager = AttachmentManager(self._task.id)
+        layout.addWidget(self._attachment_manager)
+
+        self._tabs.addTab(tab, "📎 附件")
+
     def _pick_tag_color(self):
         color = QColorDialog.getColor()
         if color.isValid():
@@ -189,6 +304,75 @@ class TaskDialog(QDialog):
 
     def _on_due_toggled(self, checked: bool):
         self._due_edit.setEnabled(checked)
+
+    def _load_notes(self):
+        self._notes_list.clear()
+        if not self._task or not self._task.id:
+            return
+
+        notes = self.db.get_notes_by_task(self._task.id)
+        for note in notes:
+            item = QListWidgetItem(note.title or "无标题")
+            item.setData(Qt.ItemDataRole.UserRole, note)
+            self._notes_list.addItem(item)
+
+    def _on_new_note(self):
+        if not self._task or not self._task.id:
+            QMessageBox.information(self, "提示", "请先保存任务后再添加笔记")
+            return
+        self._notes_list.clearSelection()
+        self._current_note = None
+        self._note_title_edit.clear()
+        self._md_editor.set_content("")
+        self._del_note_btn.setEnabled(False)
+
+    def _on_note_selected(self, current, previous):
+        if not current:
+            return
+        note = current.data(Qt.ItemDataRole.UserRole)
+        self._current_note = note
+        self._note_title_edit.setText(note.title)
+        self._md_editor.set_content(note.content_md)
+        self._del_note_btn.setEnabled(True)
+
+    def _on_save_note(self):
+        if not self._task or not self._task.id:
+            QMessageBox.information(self, "提示", "请先保存任务后再添加笔记")
+            return
+
+        title = self._note_title_edit.text().strip()
+        content = self._md_editor.get_content()
+
+        if self._current_note:
+            self._current_note.title = title
+            self._current_note.content_md = content
+            self.db.update_note(self._current_note)
+        else:
+            note = Note(
+                task_id=self._task.id,
+                title=title,
+                content_md=content,
+            )
+            note_id = self.db.create_note(note)
+            self._current_note = self.db.get_note(note_id)
+
+        self._load_notes()
+        QMessageBox.information(self, "成功", "笔记已保存")
+
+    def _on_delete_note(self):
+        if not self._current_note:
+            return
+        reply = QMessageBox.question(
+            self, "确认删除", "确定要删除这条笔记吗？",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        if reply == QMessageBox.StandardButton.Yes:
+            self.db.delete_note(self._current_note.id)
+            self._current_note = None
+            self._note_title_edit.clear()
+            self._md_editor.set_content("")
+            self._del_note_btn.setEnabled(False)
+            self._load_notes()
 
     def _populate(self, task: Task):
         self._title_edit.setText(task.title)

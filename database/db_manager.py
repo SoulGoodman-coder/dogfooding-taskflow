@@ -3,7 +3,7 @@ import os
 from datetime import datetime, date
 from typing import Optional
 
-from database.models import Project, Task, Tag, TaskTag
+from database.models import Project, Task, Tag, TaskTag, Note, Attachment
 from utils.constants import DB_NAME, TaskStatus
 
 
@@ -69,6 +69,26 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS notes (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER,
+                title TEXT DEFAULT '',
+                content_md TEXT DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS attachments (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                task_id INTEGER NOT NULL,
+                file_name TEXT NOT NULL,
+                file_path TEXT NOT NULL,
+                file_size INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE CASCADE
             );
         """)
         self.conn.commit()
@@ -286,6 +306,73 @@ class DatabaseManager:
         self.conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value)
         )
+        self.conn.commit()
+
+    # ── Notes ──
+
+    def create_note(self, note: Note) -> int:
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "INSERT INTO notes (task_id, title, content_md, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (note.task_id, note.title, note.content_md, now, now),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_note(self, note_id: int) -> Optional[Note]:
+        row = self.conn.execute("SELECT * FROM notes WHERE id = ?", (note_id,)).fetchone()
+        return Note(**dict(row)) if row else None
+
+    def get_notes_by_task(self, task_id: int) -> list[Note]:
+        rows = self.conn.execute(
+            "SELECT * FROM notes WHERE task_id = ? ORDER BY updated_at DESC",
+            (task_id,),
+        ).fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def get_all_notes(self) -> list[Note]:
+        rows = self.conn.execute(
+            "SELECT * FROM notes ORDER BY updated_at DESC"
+        ).fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def get_independent_notes(self) -> list[Note]:
+        rows = self.conn.execute(
+            "SELECT * FROM notes WHERE task_id IS NULL ORDER BY updated_at DESC"
+        ).fetchall()
+        return [Note(**dict(r)) for r in rows]
+
+    def update_note(self, note: Note):
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "UPDATE notes SET task_id=?, title=?, content_md=?, updated_at=? WHERE id=?",
+            (note.task_id, note.title, note.content_md, now, note.id),
+        )
+        self.conn.commit()
+
+    def delete_note(self, note_id: int):
+        self.conn.execute("DELETE FROM notes WHERE id = ?", (note_id,))
+        self.conn.commit()
+
+    # ── Attachments ──
+
+    def create_attachment(self, attachment: Attachment) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO attachments (task_id, file_name, file_path, file_size, created_at) VALUES (?, ?, ?, ?, ?)",
+            (attachment.task_id, attachment.file_name, attachment.file_path, attachment.file_size, attachment.created_at),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_attachments_by_task(self, task_id: int) -> list[Attachment]:
+        rows = self.conn.execute(
+            "SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at DESC",
+            (task_id,),
+        ).fetchall()
+        return [Attachment(**dict(r)) for r in rows]
+
+    def delete_attachment(self, attachment_id: int):
+        self.conn.execute("DELETE FROM attachments WHERE id = ?", (attachment_id,))
         self.conn.commit()
 
     def close(self):

@@ -12,6 +12,7 @@ from ui.dashboard_view import DashboardView
 from ui.project_view import ProjectView
 from ui.calendar_view import CalendarView
 from ui.kanban_view import KanbanView
+from ui.note_view import NoteView
 from utils.theme import toggle_theme, get_current_theme, load_theme
 from utils.constants import APP_NAME
 
@@ -56,11 +57,13 @@ class MainWindow(QMainWindow):
         self.project_view = ProjectView()
         self.calendar_view = CalendarView()
         self.kanban_view = KanbanView()
+        self.note_view = NoteView()
 
         self.stack.addWidget(self.dashboard_view)  # 0
         self.stack.addWidget(self.project_view)     # 1
         self.stack.addWidget(self.calendar_view)    # 2
         self.stack.addWidget(self.kanban_view)      # 3
+        self.stack.addWidget(self.note_view)        # 4
 
         right.addWidget(self.stack)
         root_layout.addLayout(right, 1)
@@ -96,13 +99,17 @@ class MainWindow(QMainWindow):
         self.dashboard_view.open_kanban.connect(self._open_kanban_for_project)
 
     def _on_page_changed(self, index: int):
-        self.stack.setCurrentIndex(index)
-        if index == 0:
-            self.dashboard_view.refresh()
-        elif index == 1:
-            self.project_view.refresh()
-        elif index == 2:
-            self.calendar_view.refresh()
+        if index == 3:
+            self.stack.setCurrentIndex(4)
+            self.note_view.refresh()
+        else:
+            self.stack.setCurrentIndex(index)
+            if index == 0:
+                self.dashboard_view.refresh()
+            elif index == 1:
+                self.project_view.refresh()
+            elif index == 2:
+                self.calendar_view.refresh()
 
     def _on_theme_toggle(self):
         app = QApplication.instance()
