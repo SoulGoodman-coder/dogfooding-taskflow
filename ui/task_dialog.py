@@ -7,8 +7,9 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt, QDate
 
 from database.db_manager import DatabaseManager
-from database.models import Task, Tag
+from database.models import Task, Tag, RecurrenceType
 from utils.constants import TaskPriority, TaskStatus, DEFAULT_TAG_COLORS
+from engine import CronScheduler
 
 
 class TaskDialog(QDialog):
@@ -105,6 +106,38 @@ class TaskDialog(QDialog):
 
         layout.addLayout(row2)
 
+        # Recurrence
+        layout.addWidget(QLabel("重复规则"))
+        recur_frame = QFrame()
+        recur_layout = QHBoxLayout(recur_frame)
+        recur_layout.setContentsMargins(12, 8, 12, 8)
+
+        self._recur_check = QCheckBox("启用重复")
+        self._recur_check.setChecked(False)
+        self._recur_check.toggled.connect(self._on_recur_toggled)
+        recur_layout.addWidget(self._recur_check)
+
+        self._recur_combo = QComboBox()
+        for recur in RecurrenceType:
+            self._recur_combo.addItem(recur.display_name, recur.value)
+        self._recur_combo.setEnabled(False)
+        self._recur_combo.currentIndexChanged.connect(self._on_recur_type_changed)
+        recur_layout.addWidget(self._recur_combo)
+
+        self._cron_container = QWidget()
+        cron_layout = QHBoxLayout(self._cron_container)
+        cron_layout.setContentsMargins(0, 0, 0, 0)
+        cron_layout.addWidget(QLabel("Cron:"))
+        self._cron_edit = QLineEdit("0 9 * * *")
+        self._cron_edit.setPlaceholderText("分 时 日 月 周")
+        self._cron_edit.setEnabled(False)
+        cron_layout.addWidget(self._cron_edit)
+        self._cron_container.setVisible(False)
+        recur_layout.addWidget(self._cron_container)
+
+        recur_layout.addStretch()
+        layout.addWidget(recur_frame)
+
         # Tags
         layout.addWidget(QLabel("标签"))
         self._build_tag_selector(layout)
@@ -190,6 +223,16 @@ class TaskDialog(QDialog):
     def _on_due_toggled(self, checked: bool):
         self._due_edit.setEnabled(checked)
 
+    def _on_recur_toggled(self, checked: bool):
+        self._recur_combo.setEnabled(checked)
+        if checked and self._recur_combo.currentData() == RecurrenceType.CUSTOM_CRON.value:
+            self._cron_edit.setEnabled(True)
+
+    def _on_recur_type_changed(self, idx: int):
+        is_cron = self._recur_combo.currentData() == RecurrenceType.CUSTOM_CRON.value
+        self._cron_container.setVisible(is_cron)
+        self._cron_edit.setEnabled(is_cron and self._recur_check.isChecked())
+
     def _populate(self, task: Task):
         self._title_edit.setText(task.title)
         self._desc_edit.setPlainText(task.description)
@@ -211,6 +254,16 @@ class TaskDialog(QDialog):
             if idx >= 0:
                 self._project_combo.setCurrentIndex(idx)
 
+        if task.recurrence_rule_id:
+            recur = self.db.get_recurrence_rule_for_task(task.id)
+            if recur:
+                self._recur_check.setChecked(True)
+                idx = self._recur_combo.findData(recur.recurrence_type)
+                if idx >= 0:
+                    self._recur_combo.setCurrentIndex(idx)
+                if recur.cron_expression:
+                    self._cron_edit.setText(recur.cron_expression)
+
     def _on_save(self):
         title = self._title_edit.text().strip()
         if not title:
@@ -218,7 +271,7 @@ class TaskDialog(QDialog):
             return
         self.accept()
 
-    def get_task_and_tags(self) -> tuple[Task, list[int]]:
+    def get_task_and_tags(self) -> tuple[Task, list[int], dict]:
         t = self._task if self._task else Task()
         t.title = self._title_edit.text().strip()
         t.description = self._desc_edit.toPlainText().strip()
@@ -232,4 +285,12 @@ class TaskDialog(QDialog):
             t.due_date = None
 
         tag_ids = [tag_id for cb, tag_id in self._tag_checks if cb.isChecked()]
-        return t, tag_ids
+
+        recur_info = None
+        if self._recur_check.isChecked():
+            recur_info = {
+                "recurrence_type": self._recur_combo.currentData(),
+                "cron_expression": self._cron_edit.text().strip()
+            }
+
+        return t, tag_ids, recur_info
