@@ -105,6 +105,25 @@ class TaskDialog(QDialog):
 
         layout.addLayout(row2)
 
+        # 周期性任务设置（仅编辑模式显示）
+        if self._task and self._task.id:
+            recurring_row = QHBoxLayout()
+            self._recurring_btn = QPushButton("🔄 设置周期性重复")
+            self._recurring_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self._recurring_btn.clicked.connect(self._on_recurring_settings)
+            recurring_row.addWidget(self._recurring_btn)
+            
+            # 显示当前周期性状态
+            self._recurring_status = QLabel("未设置")
+            self._recurring_status.setStyleSheet("color: #666;")
+            recurring_row.addWidget(self._recurring_status)
+            recurring_row.addStretch()
+            
+            layout.addLayout(recurring_row)
+            
+            # 加载周期性状态
+            self._load_recurring_status()
+
         # Tags
         layout.addWidget(QLabel("标签"))
         self._build_tag_selector(layout)
@@ -120,6 +139,30 @@ class TaskDialog(QDialog):
         save_btn.clicked.connect(self._on_save)
         btn_row.addWidget(save_btn)
         layout.addLayout(btn_row)
+
+    def _load_recurring_status(self):
+        """加载周期性任务状态"""
+        if not self._task or not self._task.id:
+            return
+        
+        from utils.recurring_task_service import RecurringTaskService
+        service = RecurringTaskService(self.db)
+        recurring = service.get_recurring_task_for_task(self._task.id)
+        
+        if recurring and recurring.enabled:
+            from utils.recurring_task_service import get_recurrence_display_name
+            self._recurring_status.setText(f"已启用: {get_recurrence_display_name(recurring.recurrence_type)}")
+            self._recurring_status.setStyleSheet("color: #4CAF50;")
+        else:
+            self._recurring_status.setText("未设置")
+            self._recurring_status.setStyleSheet("color: #666;")
+
+    def _on_recurring_settings(self):
+        """打开周期性任务设置"""
+        from ui.recurring_dialog import RecurringTaskDialog
+        dialog = RecurringTaskDialog(self.db, self._task, self)
+        dialog.settings_saved.connect(self._load_recurring_status)
+        dialog.exec()
 
     def _build_tag_selector(self, parent_layout):
         tag_frame = QFrame()
