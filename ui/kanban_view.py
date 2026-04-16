@@ -2,7 +2,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QScrollArea,
     QFrame, QPushButton, QSizePolicy, QMessageBox,
 )
-from PyQt6.QtCore import pyqtSignal, Qt, QMimeData
+from PyQt6.QtCore import pyqtSignal, Qt, QMimeData, QTimer
 
 from database.db_manager import DatabaseManager
 from database.models import Task
@@ -72,6 +72,14 @@ class KanbanColumn(QFrame):
                 count += 1
         self._count_label.setText(str(count))
 
+    def find_card(self, task_id: int) -> TaskCard:
+        """查找指定任务的卡片"""
+        for i in range(self._card_layout.count()):
+            widget = self._card_layout.itemAt(i).widget()
+            if isinstance(widget, TaskCard) and widget.task.id == task_id:
+                return widget
+        return None
+
     def dragEnterEvent(self, event):
         if event.mimeData().hasText():
             event.acceptProposedAction()
@@ -94,6 +102,7 @@ class KanbanView(QWidget):
         self.db = DatabaseManager()
         self._current_project_id = None
         self._search_keyword = None
+        self._highlighted_task_id = None
         self._build_ui()
 
     def _build_ui(self):
@@ -145,6 +154,19 @@ class KanbanView(QWidget):
         self._title_label.setText(f"搜索: {keyword}")
         self.refresh()
 
+    def highlight_task(self, task_id: int):
+        """高亮指定任务"""
+        self._highlighted_task_id = task_id
+        self.refresh()
+        
+        # 3秒后取消高亮
+        QTimer.singleShot(3000, self._clear_highlight)
+    
+    def _clear_highlight(self):
+        """清除高亮"""
+        self._highlighted_task_id = None
+        self.refresh()
+
     def refresh(self):
         for col in self._columns.values():
             col.clear_cards()
@@ -157,6 +179,16 @@ class KanbanView(QWidget):
         for task in tasks:
             tags = self.db.get_task_tags(task.id)
             card = TaskCard(task, tags)
+            
+            # 如果是高亮任务，设置高亮样式
+            if self._highlighted_task_id and task.id == self._highlighted_task_id:
+                card.setStyleSheet(card.styleSheet() + """
+                    TaskCard {
+                        border: 3px solid #FF9800;
+                        box-shadow: 0 0 10px rgba(255, 152, 0, 0.5);
+                    }
+                """)
+            
             card.edit_requested.connect(self._on_edit_task)
             card.delete_requested.connect(self._on_delete_task)
             card.status_change_requested.connect(self._on_task_dropped)
@@ -167,7 +199,18 @@ class KanbanView(QWidget):
                 self._columns[status_val].add_card(card)
 
     def _on_task_dropped(self, task_id: int, new_status: str):
+        # 获取旧状态用于规则引擎
+        task = self.db.get_task(task_id)
+        old_status = task.status if task else None
+        
         self.db.update_task_status(task_id, new_status)
+        
+        # 触发规则引擎
+        main = self.window()
+        if hasattr(main, 'rule_engine') and old_status:
+            task.status = new_status  # 更新状态用于规则判断
+            main.rule_engine.on_status_changed(task, old_status, new_status)
+        
         self.refresh()
         self._notify_main()
 
@@ -179,6 +222,13 @@ class KanbanView(QWidget):
             task_id = self.db.create_task(task)
             if tag_ids:
                 self.db.set_task_tags(task_id, tag_ids)
+            
+            # 触发规则引擎
+            main = self.window()
+            if hasattr(main, 'rule_engine'):
+                task.id = task_id
+                main.rule_engine.on_task_created(task)
+            
             self.refresh()
             self._notify_main()
 
