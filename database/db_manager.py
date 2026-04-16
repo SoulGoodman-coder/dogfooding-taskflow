@@ -3,7 +3,7 @@ import os
 from datetime import datetime, date
 from typing import Optional
 
-from database.models import Project, Task, Tag, TaskTag
+from database.models import Project, Task, Tag, TaskTag, Rule, Notification, RecurringTask
 from utils.constants import DB_NAME, TaskStatus
 
 
@@ -20,9 +20,9 @@ class DatabaseManager:
         if self._initialized:
             return
         self._initialized = True
-        db_dir = os.path.join(os.path.expanduser("~"), ".taskflow")
+        db_dir = os.path.join(os.path.dirname(__file__), "..", "data")
         os.makedirs(db_dir, exist_ok=True)
-        self.db_path = os.path.join(db_dir, DB_NAME)
+        self.db_path = os.path.abspath(os.path.join(db_dir, DB_NAME))
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA foreign_keys = ON")
@@ -39,6 +39,21 @@ class DatabaseManager:
                 updated_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS recurring_tasks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                template_title TEXT NOT NULL,
+                template_description TEXT DEFAULT '',
+                template_priority INTEGER DEFAULT 2,
+                template_project_id INTEGER,
+                recurring_type TEXT NOT NULL,
+                recurring_config TEXT NOT NULL,
+                next_trigger_date TEXT,
+                enabled INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (template_project_id) REFERENCES projects(id) ON DELETE SET NULL
+            );
+
             CREATE TABLE IF NOT EXISTS tasks (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 project_id INTEGER,
@@ -47,9 +62,11 @@ class DatabaseManager:
                 priority INTEGER DEFAULT 2,
                 status TEXT DEFAULT 'TODO',
                 due_date TEXT,
+                recurring_id INTEGER,
                 created_at TEXT NOT NULL,
                 updated_at TEXT NOT NULL,
-                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE SET NULL,
+                FOREIGN KEY (recurring_id) REFERENCES recurring_tasks(id) ON DELETE SET NULL
             );
 
             CREATE TABLE IF NOT EXISTS tags (
@@ -69,6 +86,28 @@ class DatabaseManager:
             CREATE TABLE IF NOT EXISTS settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                trigger_type TEXT NOT NULL,
+                condition_json TEXT NOT NULL,
+                action_json TEXT NOT NULL,
+                enabled INTEGER DEFAULT 1,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS notifications (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                message TEXT NOT NULL,
+                notification_type TEXT DEFAULT 'info',
+                related_task_id INTEGER,
+                is_read INTEGER DEFAULT 0,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (related_task_id) REFERENCES tasks(id) ON DELETE SET NULL
             );
         """)
         self.conn.commit()
@@ -110,9 +149,9 @@ class DatabaseManager:
     def create_task(self, task: Task) -> int:
         now = datetime.now().isoformat()
         cur = self.conn.execute(
-            "INSERT INTO tasks (project_id, title, description, priority, status, due_date, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (task.project_id, task.title, task.description, task.priority, task.status, task.due_date, now, now),
+            "INSERT INTO tasks (project_id, title, description, priority, status, due_date, recurring_id, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (task.project_id, task.title, task.description, task.priority, task.status, task.due_date, task.recurring_id, now, now),
         )
         self.conn.commit()
         return cur.lastrowid
@@ -137,8 +176,8 @@ class DatabaseManager:
     def update_task(self, task: Task):
         now = datetime.now().isoformat()
         self.conn.execute(
-            "UPDATE tasks SET project_id=?, title=?, description=?, priority=?, status=?, due_date=?, updated_at=? WHERE id=?",
-            (task.project_id, task.title, task.description, task.priority, task.status, task.due_date, now, task.id),
+            "UPDATE tasks SET project_id=?, title=?, description=?, priority=?, status=?, due_date=?, recurring_id=?, updated_at=? WHERE id=?",
+            (task.project_id, task.title, task.description, task.priority, task.status, task.due_date, task.recurring_id, now, task.id),
         )
         self.conn.commit()
 
@@ -286,6 +325,138 @@ class DatabaseManager:
         self.conn.execute(
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)", (key, value)
         )
+        self.conn.commit()
+
+    # ── Rules ──
+
+    def create_rule(self, rule: Rule) -> int:
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "INSERT INTO rules (name, trigger_type, condition_json, action_json, enabled, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (rule.name, rule.trigger_type, rule.condition_json, rule.action_json, rule.enabled, now, now),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_all_rules(self) -> list[Rule]:
+        rows = self.conn.execute("SELECT * FROM rules ORDER BY created_at DESC").fetchall()
+        return [Rule(**dict(r)) for r in rows]
+
+    def get_enabled_rules(self) -> list[Rule]:
+        rows = self.conn.execute("SELECT * FROM rules WHERE enabled = 1 ORDER BY created_at DESC").fetchall()
+        return [Rule(**dict(r)) for r in rows]
+
+    def get_rule(self, rule_id: int) -> Optional[Rule]:
+        row = self.conn.execute("SELECT * FROM rules WHERE id = ?", (rule_id,)).fetchone()
+        return Rule(**dict(row)) if row else None
+
+    def update_rule(self, rule: Rule):
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "UPDATE rules SET name=?, trigger_type=?, condition_json=?, action_json=?, enabled=?, updated_at=? WHERE id=?",
+            (rule.name, rule.trigger_type, rule.condition_json, rule.action_json, rule.enabled, now, rule.id),
+        )
+        self.conn.commit()
+
+    def delete_rule(self, rule_id: int):
+        self.conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+        self.conn.commit()
+
+    def toggle_rule(self, rule_id: int, enabled: int):
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "UPDATE rules SET enabled=?, updated_at=? WHERE id=?",
+            (enabled, now, rule_id),
+        )
+        self.conn.commit()
+
+    # ── Notifications ──
+
+    def create_notification(self, notification: Notification) -> int:
+        cur = self.conn.execute(
+            "INSERT INTO notifications (title, message, notification_type, related_task_id, is_read, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (notification.title, notification.message, notification.notification_type,
+             notification.related_task_id, notification.is_read, notification.created_at),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_all_notifications(self, limit: int = 50) -> list[Notification]:
+        rows = self.conn.execute(
+            "SELECT * FROM notifications ORDER BY created_at DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [Notification(**dict(r)) for r in rows]
+
+    def get_unread_notifications(self) -> list[Notification]:
+        rows = self.conn.execute(
+            "SELECT * FROM notifications WHERE is_read = 0 ORDER BY created_at DESC"
+        ).fetchall()
+        return [Notification(**dict(r)) for r in rows]
+
+    def get_unread_count(self) -> int:
+        return self.conn.execute("SELECT COUNT(*) FROM notifications WHERE is_read = 0").fetchone()[0]
+
+    def mark_notification_read(self, notification_id: int):
+        self.conn.execute("UPDATE notifications SET is_read = 1 WHERE id = ?", (notification_id,))
+        self.conn.commit()
+
+    def mark_all_notifications_read(self):
+        self.conn.execute("UPDATE notifications SET is_read = 1 WHERE is_read = 0")
+        self.conn.commit()
+
+    def delete_notification(self, notification_id: int):
+        self.conn.execute("DELETE FROM notifications WHERE id = ?", (notification_id,))
+        self.conn.commit()
+
+    def clear_all_notifications(self):
+        self.conn.execute("DELETE FROM notifications")
+        self.conn.commit()
+
+    # ── Recurring Tasks ──
+
+    def create_recurring_task(self, recurring: RecurringTask) -> int:
+        now = datetime.now().isoformat()
+        cur = self.conn.execute(
+            "INSERT INTO recurring_tasks (template_title, template_description, template_priority, "
+            "template_project_id, recurring_type, recurring_config, next_trigger_date, enabled, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (recurring.template_title, recurring.template_description, recurring.template_priority,
+             recurring.template_project_id, recurring.recurring_type, recurring.recurring_config,
+             recurring.next_trigger_date, recurring.enabled, now, now),
+        )
+        self.conn.commit()
+        return cur.lastrowid
+
+    def get_all_recurring_tasks(self) -> list[RecurringTask]:
+        rows = self.conn.execute("SELECT * FROM recurring_tasks ORDER BY created_at DESC").fetchall()
+        return [RecurringTask(**dict(r)) for r in rows]
+
+    def get_enabled_recurring_tasks(self) -> list[RecurringTask]:
+        rows = self.conn.execute(
+            "SELECT * FROM recurring_tasks WHERE enabled = 1 ORDER BY next_trigger_date"
+        ).fetchall()
+        return [RecurringTask(**dict(r)) for r in rows]
+
+    def get_recurring_task(self, recurring_id: int) -> Optional[RecurringTask]:
+        row = self.conn.execute("SELECT * FROM recurring_tasks WHERE id = ?", (recurring_id,)).fetchone()
+        return RecurringTask(**dict(row)) if row else None
+
+    def update_recurring_task(self, recurring: RecurringTask):
+        now = datetime.now().isoformat()
+        self.conn.execute(
+            "UPDATE recurring_tasks SET template_title=?, template_description=?, template_priority=?, "
+            "template_project_id=?, recurring_type=?, recurring_config=?, next_trigger_date=?, enabled=?, updated_at=? WHERE id=?",
+            (recurring.template_title, recurring.template_description, recurring.template_priority,
+             recurring.template_project_id, recurring.recurring_type, recurring.recurring_config,
+             recurring.next_trigger_date, recurring.enabled, now, recurring.id),
+        )
+        self.conn.commit()
+
+    def delete_recurring_task(self, recurring_id: int):
+        self.conn.execute("UPDATE tasks SET recurring_id = NULL WHERE recurring_id = ?", (recurring_id,))
+        self.conn.execute("DELETE FROM recurring_tasks WHERE id = ?", (recurring_id,))
         self.conn.commit()
 
     def close(self):
