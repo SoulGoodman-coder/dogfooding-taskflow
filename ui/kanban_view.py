@@ -172,27 +172,29 @@ class KanbanView(QWidget):
         self._notify_main()
 
     def _on_add_task(self):
-        from ui.task_dialog import TaskDialog
-        dialog = TaskDialog(default_project_id=self._current_project_id, parent=self)
+        from ui.task_detail_dialog import TaskDetailDialog
+        dialog = TaskDetailDialog(default_project_id=self._current_project_id, parent=self)
         if dialog.exec():
             task, tag_ids = dialog.get_task_and_tags()
             task_id = self.db.create_task(task)
             if tag_ids:
                 self.db.set_task_tags(task_id, tag_ids)
+            dialog.save_note(task_id)
             self.refresh()
             self._notify_main()
 
     def _on_edit_task(self, task_id: int):
-        from ui.task_dialog import TaskDialog
+        from ui.task_detail_dialog import TaskDetailDialog
         task = self.db.get_task(task_id)
         if not task:
             return
         tags = self.db.get_task_tags(task_id)
-        dialog = TaskDialog(task=task, task_tags=tags, parent=self)
+        dialog = TaskDetailDialog(task=task, task_tags=tags, parent=self)
         if dialog.exec():
             updated_task, tag_ids = dialog.get_task_and_tags()
             self.db.update_task(updated_task)
             self.db.set_task_tags(task_id, tag_ids)
+            dialog.save_note(task_id)
             self.refresh()
             self._notify_main()
 
