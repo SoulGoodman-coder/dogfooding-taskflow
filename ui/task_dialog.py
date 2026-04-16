@@ -2,13 +2,15 @@ from PyQt6.QtWidgets import (
     QDialog, QVBoxLayout, QHBoxLayout, QLabel, QLineEdit,
     QTextEdit, QComboBox, QDateEdit, QPushButton, QCheckBox,
     QMessageBox, QScrollArea, QWidget, QGridLayout, QFrame,
-    QColorDialog,
+    QColorDialog, QTabWidget,
 )
 from PyQt6.QtCore import Qt, QDate
 
 from database.db_manager import DatabaseManager
-from database.models import Task, Tag
+from database.models import Task, Tag, Note
 from utils.constants import TaskPriority, TaskStatus, DEFAULT_TAG_COLORS
+from widgets.markdown_editor import MarkdownEditor
+from widgets.attachment_widget import AttachmentWidget
 
 
 class TaskDialog(QDialog):
@@ -24,8 +26,9 @@ class TaskDialog(QDialog):
         self._task = task
         self._task_tags = task_tags or []
         self._default_project_id = default_project_id
+        self._note = None
         self.setWindowTitle("编辑任务" if task and task.id else "新建任务")
-        self.setMinimumSize(500, 560)
+        self.setMinimumSize(600, 650)
         self._build_ui()
         if task and task.id:
             self._populate(task)
@@ -33,6 +36,43 @@ class TaskDialog(QDialog):
     def _build_ui(self):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 24, 24, 24)
+        layout.setSpacing(14)
+
+        # Tab 控件
+        self._tab_widget = QTabWidget()
+        
+        # ===== 基本信息 Tab =====
+        self._basic_tab = QWidget()
+        self._build_basic_tab()
+        self._tab_widget.addTab(self._basic_tab, "📋 基本信息")
+        
+        # ===== 笔记 Tab =====
+        self._note_tab = QWidget()
+        self._build_note_tab()
+        self._tab_widget.addTab(self._note_tab, "📝 笔记")
+        
+        # ===== 附件 Tab =====
+        self._attachment_tab = QWidget()
+        self._build_attachment_tab()
+        self._tab_widget.addTab(self._attachment_tab, "📎 附件")
+        
+        layout.addWidget(self._tab_widget)
+
+        # Buttons
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        cancel_btn = QPushButton("取消")
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+        save_btn = QPushButton("保存")
+        save_btn.setObjectName("primaryBtn")
+        save_btn.clicked.connect(self._on_save)
+        btn_row.addWidget(save_btn)
+        layout.addLayout(btn_row)
+
+    def _build_basic_tab(self):
+        layout = QVBoxLayout(self._basic_tab)
+        layout.setContentsMargins(0, 16, 0, 0)
         layout.setSpacing(14)
 
         # Title
@@ -108,18 +148,43 @@ class TaskDialog(QDialog):
         # Tags
         layout.addWidget(QLabel("标签"))
         self._build_tag_selector(layout)
+        
+        layout.addStretch()
 
-        # Buttons
-        btn_row = QHBoxLayout()
-        btn_row.addStretch()
-        cancel_btn = QPushButton("取消")
-        cancel_btn.clicked.connect(self.reject)
-        btn_row.addWidget(cancel_btn)
-        save_btn = QPushButton("保存")
-        save_btn.setObjectName("primaryBtn")
-        save_btn.clicked.connect(self._on_save)
-        btn_row.addWidget(save_btn)
-        layout.addLayout(btn_row)
+    def _build_note_tab(self):
+        layout = QVBoxLayout(self._note_tab)
+        layout.setContentsMargins(0, 16, 0, 0)
+        layout.setSpacing(8)
+        
+        # 笔记工具栏
+        toolbar = QHBoxLayout()
+        toolbar.addWidget(QLabel("任务笔记:"))
+        toolbar.addStretch()
+        
+        self._note_save_btn = QPushButton("💾 保存笔记")
+        self._note_save_btn.clicked.connect(self._on_save_note)
+        self._note_save_btn.setEnabled(False)
+        toolbar.addWidget(self._note_save_btn)
+        
+        layout.addLayout(toolbar)
+        
+        # Markdown 编辑器
+        self._note_editor = MarkdownEditor()
+        self._note_editor.content_changed.connect(self._on_note_changed)
+        self._note_editor.setEnabled(False)
+        layout.addWidget(self._note_editor)
+        
+        # 状态提示
+        self._note_status = QLabel("保存任务后可编辑笔记")
+        self._note_status.setStyleSheet("color: #888; font-size: 12px;")
+        layout.addWidget(self._note_status)
+
+    def _build_attachment_tab(self):
+        layout = QVBoxLayout(self._attachment_tab)
+        layout.setContentsMargins(0, 16, 0, 0)
+        
+        self._attachment_widget = AttachmentWidget(task_id=self._task.id if self._task else None)
+        layout.addWidget(self._attachment_widget)
 
     def _build_tag_selector(self, parent_layout):
         tag_frame = QFrame()
@@ -190,6 +255,31 @@ class TaskDialog(QDialog):
     def _on_due_toggled(self, checked: bool):
         self._due_edit.setEnabled(checked)
 
+    def _on_note_changed(self, content: str):
+        """笔记内容改变"""
+        self._note_save_btn.setEnabled(True)
+
+    def _on_save_note(self):
+        """保存笔记"""
+        if not self._task or not self._task.id:
+            QMessageBox.warning(self, "提示", "请先保存任务")
+            return
+        
+        content = self._note_editor.get_content()
+        
+        if self._note and self._note.id:
+            # 更新现有笔记
+            self._note.content_md = content
+            self.db.update_note(self._note)
+        else:
+            # 创建新笔记
+            self._note = Note(task_id=self._task.id, content_md=content)
+            note_id = self.db.create_note(self._note)
+            self._note.id = note_id
+        
+        self._note_save_btn.setEnabled(False)
+        self._note_status.setText("笔记已保存")
+
     def _populate(self, task: Task):
         self._title_edit.setText(task.title)
         self._desc_edit.setPlainText(task.description)
@@ -210,12 +300,30 @@ class TaskDialog(QDialog):
             idx = self._project_combo.findData(task.project_id)
             if idx >= 0:
                 self._project_combo.setCurrentIndex(idx)
+        
+        # 加载笔记
+        self._note = self.db.get_note_by_task(task.id)
+        if self._note:
+            self._note_editor.set_content(self._note.content_md or "")
+        else:
+            self._note_editor.set_content("")
+        self._note_editor.setEnabled(True)
+        self._note_save_btn.setEnabled(False)
+        self._note_status.setText("已加载笔记")
+        
+        # 更新附件组件的任务 ID
+        self._attachment_widget.set_task_id(task.id)
 
     def _on_save(self):
         title = self._title_edit.text().strip()
         if not title:
             QMessageBox.warning(self, "提示", "任务标题不能为空")
             return
+        
+        # 先保存笔记（如果有）
+        if self._task and self._task.id and self._note_editor.get_content():
+            self._on_save_note()
+        
         self.accept()
 
     def get_task_and_tags(self) -> tuple[Task, list[int]]:
@@ -233,3 +341,7 @@ class TaskDialog(QDialog):
 
         tag_ids = [tag_id for cb, tag_id in self._tag_checks if cb.isChecked()]
         return t, tag_ids
+    
+    def get_note_content(self) -> str:
+        """获取笔记内容"""
+        return self._note_editor.get_content()

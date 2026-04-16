@@ -12,6 +12,7 @@ from ui.dashboard_view import DashboardView
 from ui.project_view import ProjectView
 from ui.calendar_view import CalendarView
 from ui.kanban_view import KanbanView
+from ui.notes_view import NotesView
 from utils.theme import toggle_theme, get_current_theme, load_theme
 from utils.constants import APP_NAME
 
@@ -56,11 +57,13 @@ class MainWindow(QMainWindow):
         self.project_view = ProjectView()
         self.calendar_view = CalendarView()
         self.kanban_view = KanbanView()
+        self.notes_view = NotesView()
 
         self.stack.addWidget(self.dashboard_view)  # 0
         self.stack.addWidget(self.project_view)     # 1
         self.stack.addWidget(self.calendar_view)    # 2
         self.stack.addWidget(self.kanban_view)      # 3
+        self.stack.addWidget(self.notes_view)       # 4
 
         right.addWidget(self.stack)
         root_layout.addLayout(right, 1)
@@ -103,6 +106,8 @@ class MainWindow(QMainWindow):
             self.project_view.refresh()
         elif index == 2:
             self.calendar_view.refresh()
+        elif index == 4:
+            self.notes_view.refresh()
 
     def _on_theme_toggle(self):
         app = QApplication.instance()
@@ -140,6 +145,8 @@ class MainWindow(QMainWindow):
             self.calendar_view.refresh()
         elif current == 3:
             self.kanban_view.refresh()
+        elif current == 4:
+            self.notes_view.refresh()
         self._update_status_bar()
 
     def closeEvent(self, event: QCloseEvent):
