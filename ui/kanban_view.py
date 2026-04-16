@@ -167,32 +167,90 @@ class KanbanView(QWidget):
                 self._columns[status_val].add_card(card)
 
     def _on_task_dropped(self, task_id: int, new_status: str):
-        self.db.update_task_status(task_id, new_status)
+        task = self.db.get_task(task_id)
+        if task:
+            old_status = task.status
+            self.db.update_task_status(task_id, new_status)
+            task.status = new_status
+            if old_status != new_status:
+                from engine import RuleEngine
+                rule_engine = RuleEngine()
+                rule_engine.on_task_status_changed(task, old_status)
         self.refresh()
         self._notify_main()
 
     def _on_add_task(self):
         from ui.task_dialog import TaskDialog
+        from engine import RuleEngine, CronScheduler
+
         dialog = TaskDialog(default_project_id=self._current_project_id, parent=self)
         if dialog.exec():
-            task, tag_ids = dialog.get_task_and_tags()
+            task, tag_ids, recur_info = dialog.get_task_and_tags()
             task_id = self.db.create_task(task)
+            task.id = task_id
+
             if tag_ids:
                 self.db.set_task_tags(task_id, tag_ids)
+
+            if recur_info:
+                scheduler = CronScheduler()
+                rule_id = scheduler.setup_recurrence(
+                    task,
+                    recur_info["recurrence_type"],
+                    recur_info["cron_expression"]
+                )
+                task.recurrence_rule_id = rule_id
+                self.db.update_task(task)
+
+            rule_engine = RuleEngine()
+            rule_engine.on_task_created(task)
+
             self.refresh()
             self._notify_main()
 
     def _on_edit_task(self, task_id: int):
         from ui.task_dialog import TaskDialog
+        from engine import CronScheduler
+
         task = self.db.get_task(task_id)
         if not task:
             return
+        old_status = task.status
         tags = self.db.get_task_tags(task_id)
         dialog = TaskDialog(task=task, task_tags=tags, parent=self)
         if dialog.exec():
-            updated_task, tag_ids = dialog.get_task_and_tags()
+            updated_task, tag_ids, recur_info = dialog.get_task_and_tags()
+            updated_task.id = task_id
             self.db.update_task(updated_task)
             self.db.set_task_tags(task_id, tag_ids)
+
+            if recur_info:
+                existing = self.db.get_recurrence_rule_for_task(task_id)
+                scheduler = CronScheduler()
+                if existing:
+                    existing.recurrence_type = recur_info["recurrence_type"]
+                    existing.cron_expression = recur_info["cron_expression"]
+                    if updated_task.due_date:
+                        from datetime import date
+                        due_date = date.fromisoformat(updated_task.due_date)
+                        next_date = scheduler._calculate_next_date(existing, due_date)
+                        if next_date:
+                            existing.next_occurrence = next_date.isoformat()
+                    self.db.update_recurrence_rule(existing)
+                else:
+                    rule_id = scheduler.setup_recurrence(
+                        updated_task,
+                        recur_info["recurrence_type"],
+                        recur_info["cron_expression"]
+                    )
+                    updated_task.recurrence_rule_id = rule_id
+                    self.db.update_task(updated_task)
+
+            if old_status != updated_task.status:
+                from engine import RuleEngine
+                rule_engine = RuleEngine()
+                rule_engine.on_task_status_changed(updated_task, old_status)
+
             self.refresh()
             self._notify_main()
 

@@ -60,3 +60,14 @@ KANBAN_COLUMNS = [
     TaskStatus.DONE,
     TaskStatus.ARCHIVED,
 ]
+
+REMINDER_DAYS_BEFORE = [1, 3, 7]
+
+DAILY_SUMMARY_TIME = "09:00"
+
+ICON_PATHS = {
+    "bell": "resources/icons/bell.png",
+    "settings": "resources/icons/settings.png",
+    "rule": "resources/icons/rule.png",
+}
+

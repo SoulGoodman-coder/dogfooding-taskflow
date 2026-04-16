@@ -12,6 +12,7 @@ class Sidebar(QWidget):
         ("\U0001f4ca", "仪表盘"),
         ("\U0001f4c1", "项目"),
         ("\U0001f4c5", "日历"),
+        ("\u2699", "自动化规则"),
     ]
 
     def __init__(self, parent=None):
